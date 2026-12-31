@@ -179,7 +179,6 @@ public partial class SyncWindow : Window
         try
         {
             await Task.Run(() => selected.CreateBranch(previous, name));
-            if (previous.Stash == null) Notes.Clear();
         }
         catch (Exception ex) { Log("Stopped. " + ex.Message); }
         finally
@@ -200,7 +199,7 @@ public partial class SyncWindow : Window
             if (Confirm($"Switch from {previous.Branch} to {name}?\n\nYour local files will change to match that branch. Push and Pull will use {name}."))
             {
                 await Task.Run(() => selected.SwitchBranch(previous, name));
-                if (previous.Stash == null) Notes.Clear();
+                if (previous.Stash == null && previous.Files.Length == 0) Notes.Clear();
             }
         }
         catch (Exception ex) { Log("Stopped. " + ex.Message); }

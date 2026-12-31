@@ -209,10 +209,8 @@ class Repo(string root, Action<string> log)
     }
     public void CreateBranch(State state, string branch)
     {
-        Check(state);
-        // A new branch starts at the same commit. Workbench's untracked database stays local.
-        if (state.Files.Length != 0 && !state.Files.SequenceEqual(new[]{"?? resourceDatabase.rdb"}))
-            throw new Exception("Commit or stash your edits before creating a branch.");
+        // Only the confirmed commit is published. New working files can arrive while the dialog is open.
+        Check(state, compareFiles: false);
         if (branch.StartsWith('-') || branch.StartsWith("N8-backup/", StringComparison.OrdinalIgnoreCase) ||
             Try("check-ref-format", "--branch", branch) != branch || branch.Length == 0)
             throw new Exception("Choose a valid Git branch name, such as hydra or props/doors.");
@@ -227,7 +225,7 @@ class Repo(string root, Action<string> log)
             throw new Exception("That branch already exists. Refresh and select it.");
         log("Created " + branch + " on the remote.");
         Git("fetch", "--no-tags", state.Alias, target + ":refs/remotes/" + state.Alias + "/" + branch);
-        Check(state);
+        Check(state, compareFiles: false);
         var tracking = "refs/remotes/" + state.Alias + "/" + branch;
         if (Ref(tracking) != state.Head)
             throw new Exception("The new remote branch changed. Refresh and review it before switching.");
@@ -236,12 +234,14 @@ class Repo(string root, Action<string> log)
     }
     public void SwitchBranch(State state, string branch)
     {
-        Check(state);
-        if (state.Files.Length != 0)
-            throw new Exception("Save and push or stash your edits before switching branches.");
+        var current = Check(state, compareFiles: false);
         if (!Branches(state, false).Contains(branch) || branch.StartsWith('-'))
             throw new Exception("Branch unavailable. Refresh the branch list.");
-        if (Ref("refs/heads/" + branch) != "")
+        var local = Ref("refs/heads/" + branch);
+        var target = local != "" ? local : Ref("refs/remotes/" + state.Alias + "/" + branch);
+        if (current.Files.Length != 0 && target != state.Head)
+            throw new Exception("This branch has different commits. Push or stash your edits before switching.");
+        if (local != "")
         {
             var remote = Try("config", "--get", "branch." + branch + ".remote");
             if (remote != "" && remote != state.Alias)

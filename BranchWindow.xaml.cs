@@ -7,7 +7,7 @@ public partial class BranchWindow : Window
     internal BranchWindow(State state, string destination)
     {
         InitializeComponent();
-        SourceLabel.Text = $"Publish a branch on {destination} from {state.Branch} at {state.Head[..8]} and switch to it.\n{state.Pending}";
+        SourceLabel.Text = $"Publish a branch on {destination} from {state.Branch} at {state.Head[..8]} and switch to it.\n{state.Pending}\n\nYour uncommitted edits stay local until you push them.";
         Loaded += (_, _) => NameBox.Focus();
     }
 

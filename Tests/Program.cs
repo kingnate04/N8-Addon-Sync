@@ -39,7 +39,7 @@ r.Pull(r.Inspect(),x=>true);
 if(File.ReadAllText(db)!="incoming\0")throw new Exception("db");
 File.WriteAllText("new file.txt","added");
 try {r.SwitchBranch(r.Inspect(),"main");throw new Exception("dirty switch");}
-catch(Exception e)when(e.Message.StartsWith("Save and push")){}
+catch(Exception e)when(e.Message.StartsWith("This branch has different commits")){}
 if(r.Inspect().Branch!="personal")throw new Exception("switched with edits");
 try {r.Pull(r.Inspect(),x=>true);throw new Exception("dirty");}catch(Exception e)when(e.Message.StartsWith("Local edits")){}
 r.Push(r.Inspect(),"test & \"quoted\"\nline two");
@@ -104,17 +104,25 @@ G("config user.name N8");
 G("config user.email test@example.invalid");
 G("rm -q --cached resourceDatabase.rdb");
 G("commit -qm untrack-database");
-var baseCommit = copy.Inspect().Head;
+var snapshot = copy.Inspect();
+var baseCommit = snapshot.Head;
 File.WriteAllText(Path.Combine(clone, "resourceDatabase.rdb"), "local database");
 File.WriteAllText(Path.Combine(clone, "draft.txt"), "uncommitted work");
-try {copy.CreateBranch(copy.Inspect(),"blocked");throw new Exception("Dirty branch creation");}
-catch(Exception e) when(e.Message.StartsWith("Commit or stash")){}
-File.Delete(Path.Combine(clone, "draft.txt"));
-copy.CreateBranch(copy.Inspect(),"props/doors");
+File.WriteAllText("branch.txt","staged edit");
+G("add branch.txt");
+var edits = copy.Inspect().Files;
+copy.CreateBranch(snapshot,"props/doors");
 var created = copy.Inspect();
-if(!created.Files.SequenceEqual(new[]{"?? resourceDatabase.rdb"}) ||
-   File.ReadAllText(Path.Combine(clone,"resourceDatabase.rdb"))!="local database")
- throw new Exception("Workbench database changed");
+if(!created.Files.SequenceEqual(edits) || File.ReadAllText("draft.txt")!="uncommitted work" ||
+   File.ReadAllText("branch.txt")!="staged edit" || File.ReadAllText(db)!="local database")
+ throw new Exception("Local edits changed");
+G("diff --exit-code origin/props/doors HEAD");
+G("switch -qc same-commit");
+copy.SwitchBranch(copy.Inspect(),"props/doors");
+if(!copy.Inspect().Files.SequenceEqual(edits))throw new Exception("Same-commit switch changed edits");
+File.Delete("draft.txt");
+G("restore --staged --worktree branch.txt");
+created = copy.Inspect();
 if(created.Branch!="props/doors" || created.Head!=baseCommit || !addons.RemoteBranches(remote).Contains("props/doors"))
  throw new Exception("Branch creation");
 try {copy.CreateBranch(created,"main");throw new Exception("Duplicate branch");}
