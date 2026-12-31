@@ -6,7 +6,11 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Collections.Generic;
 
-record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending);
+record QueuedStash(string Reference, string Hash, string[] Files);
+record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
+{
+    public QueuedStash? Stash { get; init; }
+}
 class Repo(string root, Action<string> log)
 {
     public readonly string Dir=root;
@@ -107,13 +111,36 @@ class Repo(string root, Action<string> log)
             .Split('\0',StringSplitOptions.RemoveEmptyEntries);
         var upstream="refs/remotes/"+alias+"/"+branch;
         var pending=Ref(upstream)==""?"New remote branch":Git("rev-list","--count",upstream+"..HEAD")+" local commits ahead";
-        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending);
+        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending) { Stash = PendingStash() };
+    }
+    const string StashLabel = "N8 Addon Sync next push ";
+    QueuedStash? PendingStash()
+    {
+        var entry = Git("stash", "list", "--format=%gd%x09%H%x09%gs")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t', 3))
+            .FirstOrDefault(parts => parts.Length == 3 && parts[2].Contains(": " + StashLabel, StringComparison.Ordinal));
+        if (entry == null) return null;
+        var files = Git("-c", "core.quotePath=false", "stash", "show", "--include-untracked",
+            "--name-only", "--no-renames", "-z", entry[1]).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return new(entry[0], entry[1], files);
+    }
+    public void Stash(State state)
+    {
+        Check(state);
+        if (state.Stash != null) throw new Exception("A stash is already queued. Push it before stashing again.");
+        if (state.Files.Length == 0) throw new Exception("There are no changes to stash.");
+        Git("stash", "push", "--include-untracked", "-m", StashLabel + Guid.NewGuid().ToString("N"));
+        var after = Inspect();
+        if (after.Stash == null || after.Files.Length != 0)
+            throw new Exception("Check the remaining changes before switching branches.");
+        log("Saved the changes locally. Your next Push will include the stash on the selected branch.");
     }
     State Check(State expected,bool compareFiles=true)
     {
         var now=Inspect();
         if(expected.Branch!=now.Branch || expected.Head!=now.Head || expected.Remote!=now.Remote || expected.Alias!=now.Alias ||
-           (compareFiles&&!now.Files.SequenceEqual(expected.Files)))
+           now.Stash?.Hash != expected.Stash?.Hash || (compareFiles&&!now.Files.SequenceEqual(expected.Files)))
             throw new Exception("The branch or files changed. Review the updated list and try again.");
         return now;
     }
@@ -135,7 +162,9 @@ class Repo(string root, Action<string> log)
     public void CreateBranch(State state, string branch)
     {
         Check(state);
-        if (state.Files.Length != 0) throw new Exception("Commit or stash your edits before creating a branch.");
+        // A new branch starts at the same commit. Workbench's untracked database stays local.
+        if (state.Files.Length != 0 && !state.Files.SequenceEqual(new[]{"?? resourceDatabase.rdb"}))
+            throw new Exception("Commit or stash your edits before creating a branch.");
         if (branch.StartsWith('-') || branch.StartsWith("N8-backup/", StringComparison.OrdinalIgnoreCase) ||
             Try("check-ref-format", "--branch", branch) != branch || branch.Length == 0)
             throw new Exception("Choose a valid Git branch name, such as hydra or props/doors.");
@@ -150,7 +179,12 @@ class Repo(string root, Action<string> log)
             throw new Exception("That branch already exists. Refresh and select it.");
         log("Created " + branch + " on the remote.");
         Git("fetch", "--no-tags", state.Alias, target + ":refs/remotes/" + state.Alias + "/" + branch);
-        SwitchBranch(state, branch);
+        Check(state);
+        var tracking = "refs/remotes/" + state.Alias + "/" + branch;
+        if (Ref(tracking) != state.Head)
+            throw new Exception("The new remote branch changed. Refresh and review it before switching.");
+        Git("switch", "--no-overwrite-ignore", "--track", "-c", branch, tracking);
+        log("Switched to " + branch + ".");
     }
     public void SwitchBranch(State state, string branch)
     {
@@ -276,9 +310,24 @@ class Repo(string root, Action<string> log)
     }
     public void Push(State state,string message)
     {
-        Check(state);
+        var current = Check(state);
+        if ((state.Files.Length != 0 || state.Stash != null) && string.IsNullOrWhiteSpace(message))
+            throw new Exception("Write a description of your changes first.");
+        if (current.Stash is { } stash)
+        {
+            if (current.Files.Select(file => file[3..]).Intersect(stash.Files, StringComparer.OrdinalIgnoreCase).Any())
+                throw new Exception("A file has both local and stashed changes. Review it before pushing.");
+            log("Restoring the queued stash on " + current.Branch + "…");
+            try { Git("stash", "pop", stash.Reference); }
+            catch (Exception ex) { throw new Exception("Stash could not be applied. Git kept the stash. Review the working folder.\n" + ex.Message); }
+            var restored = Inspect();
+            var allowed = current.Files.Select(file => file[3..]).Concat(stash.Files);
+            if (restored.Branch != state.Branch || restored.Head != state.Head || restored.Remote != state.Remote ||
+                restored.Files.Select(file => file[3..]).Except(allowed).Any())
+                throw new Exception("Review the restored files before pushing.");
+            state = restored;
+        }
         if(state.Files.Length>0) {
-            if(string.IsNullOrWhiteSpace(message)) throw new Exception("Write a description of your changes first.");
             log("Staging changes…");
             Git("add","-A","--",".");
             var staged=Git("-c","core.quotePath=false","diff","--cached","--name-only","--no-renames","-z").Split('\0',StringSplitOptions.RemoveEmptyEntries);

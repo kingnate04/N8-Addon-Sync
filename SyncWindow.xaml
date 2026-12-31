@@ -37,7 +37,10 @@
 </DockPanel></Border>
 </StackPanel>
 <DockPanel Grid.Row="1" Margin="0,14,0,0">
-<TextBlock DockPanel.Dock="Top" x:Name="Count" FontWeight="SemiBold" Margin="0,0,0,6" Text="Changes"/>
+<DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+<Button x:Name="StashButton" DockPanel.Dock="Right" Content="Stash" Click="Stash" Padding="14,5" ToolTip="Save edits locally and include them in the next push on the selected branch."/>
+<TextBlock x:Name="Count" FontWeight="SemiBold" VerticalAlignment="Center" Text="Changes"/>
+</DockPanel>
 <TextBox x:Name="Files" IsReadOnly="True" FontFamily="Consolas" FontSize="13" HorizontalScrollBarVisibility="Auto"/>
 </DockPanel>
 <StackPanel Grid.Row="2" Margin="0,13,0,0">

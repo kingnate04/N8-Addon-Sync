@@ -99,12 +99,45 @@ if(!File.Exists(Path.Combine(clone,"branch.txt")))throw new Exception("Wrong dow
 try {addons.CloneAddon(remote,"main");throw new Exception("Duplicate download");}
 catch(Exception e) when(e.Message.StartsWith("That folder already exists")){}
 var copy = new Repo(clone, Console.WriteLine);
+Directory.SetCurrentDirectory(clone);
+G("rm -q --cached resourceDatabase.rdb");
+G("commit -qm untrack-database");
+var baseCommit = copy.Inspect().Head;
+File.WriteAllText(Path.Combine(clone, "resourceDatabase.rdb"), "local database");
+File.WriteAllText(Path.Combine(clone, "draft.txt"), "uncommitted work");
+try {copy.CreateBranch(copy.Inspect(),"blocked");throw new Exception("Dirty branch creation");}
+catch(Exception e) when(e.Message.StartsWith("Commit or stash")){}
+File.Delete(Path.Combine(clone, "draft.txt"));
 copy.CreateBranch(copy.Inspect(),"props/doors");
 var created = copy.Inspect();
-if(created.Branch!="props/doors" || created.Head!=before.Head || !addons.RemoteBranches(remote).Contains("props/doors"))
+if(!created.Files.SequenceEqual(new[]{"?? resourceDatabase.rdb"}) ||
+   File.ReadAllText(Path.Combine(clone,"resourceDatabase.rdb"))!="local database")
+ throw new Exception("Workbench database changed");
+if(created.Branch!="props/doors" || created.Head!=baseCommit || !addons.RemoteBranches(remote).Contains("props/doors"))
  throw new Exception("Branch creation");
 try {copy.CreateBranch(created,"main");throw new Exception("Duplicate branch");}
 catch(Exception e) when(e.Message.StartsWith("That branch already exists")){}
 try {copy.CreateBranch(created,"bad name");throw new Exception("Invalid branch");}
 catch(Exception e) when(e.Message.StartsWith("Choose a valid")){}
+File.WriteAllText("ordinary.txt","other stash");
+G("stash push -qu -m ordinary -- ordinary.txt");
+File.WriteAllText("branch.txt","changed on source");
+copy.Stash(copy.Inspect());
+var queued = new Repo(clone, Console.WriteLine);
+var saved = queued.Inspect();
+if(saved.Files.Length!=0 || saved.Stash?.Files.Length!=2)throw new Exception("Stash not queued");
+queued.SwitchBranch(saved,"hydra");
+File.WriteAllText("extra.txt","new edit on target");
+queued.Push(queued.Inspect(),"Include queued changes");
+if(queued.Inspect().Stash!=null || File.ReadAllText("branch.txt")!="changed on source" ||
+   File.ReadAllText(db)!="local database" || File.Exists("ordinary.txt"))throw new Exception("Wrong stash restored");
+G("diff --exit-code origin/hydra HEAD");
+G("stash pop -q");
+if(!File.Exists("ordinary.txt"))throw new Exception("Unrelated stash lost");
+queued.Stash(queued.Inspect());
+queued.SwitchBranch(queued.Inspect(),"props/doors");
+File.WriteAllText("ordinary.txt","conflicting edit");
+try {queued.Push(queued.Inspect(),"blocked");throw new Exception("Overlapping edits accepted");}
+catch(Exception e) when(e.Message.StartsWith("A file has both")){}
+if(queued.Inspect().Stash==null || File.ReadAllText("ordinary.txt")!="conflicting edit")throw new Exception("Lost edits");
 Console.WriteLine("PASS");

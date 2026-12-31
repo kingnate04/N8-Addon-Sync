@@ -8,7 +8,9 @@ Use **Check for updates** to check manually. Confirm the restart to install an a
 
 Select **Download Mod**, paste a GitHub repository link and click **Find branches**. Sign in through Git for Windows for private repositories. Choose a branch and click **Download Mod** to clone into Documents/My Games/ArmaReforgerWorkbench/addons. If the folder already exists, use Browse instead.
 
-**Create branch** publishes a new branch from the current local commit and switches to it. You need write access and a clean working folder.
+**Create branch** publishes a new branch from the current local commit and switches to it. You need write access. An untracked Workbench resourceDatabase.rdb can stay local during creation.
+
+**Stash** saves tracked and untracked edits locally, including resourceDatabase.rdb if listed. Switch branches, review the queued files and enter a description. The next Push restores them on the selected branch and commits them with any other local changes. Only one N8 stash is queued per repository. Other Git stashes stay separate.
 
 Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching. Pull and Push use only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 

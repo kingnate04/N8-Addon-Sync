@@ -53,6 +53,7 @@ public partial class SyncWindow : Window
         UpdateButton.IsEnabled=!value;
         Picker.IsEnabled=Notes.IsEnabled=!value;
         CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
+        StashButton.IsEnabled = !value && state != null && state.Files.Length > 0 && state.Stash == null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
@@ -113,6 +114,22 @@ public partial class SyncWindow : Window
 #endif
         }
     }
+    async void Stash(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state == null) return;
+        var selected = repo;
+        var previous = state;
+        if (!Confirm($"Stash all {previous.Files.Length} changes locally?\n\nYour next Push will include these files on whichever branch is selected then.")) return;
+        SetBusy(true);
+        try { await Task.Run(() => selected.Stash(previous)); }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
+        }
+    }
     async void CreateBranch(object sender, RoutedEventArgs args)
     {
         if (busy || repo == null || state == null) return;
@@ -120,11 +137,12 @@ public partial class SyncWindow : Window
         var previous = state;
         var dialog = new BranchWindow(previous, Destination.Text) { Owner = this };
         if (dialog.ShowDialog() != true) return;
+        var name = dialog.BranchName;
         SetBusy(true);
         try
         {
-            await Task.Run(() => selected.CreateBranch(previous, dialog.BranchName));
-            Notes.Clear();
+            await Task.Run(() => selected.CreateBranch(previous, name));
+            if (previous.Stash == null) Notes.Clear();
         }
         catch (Exception ex) { Log("Stopped. " + ex.Message); }
         finally
@@ -145,7 +163,7 @@ public partial class SyncWindow : Window
             if (Confirm($"Switch from {previous.Branch} to {name}?\n\nYour local files will change to match that branch. Push and Pull will use {name}."))
             {
                 await Task.Run(() => selected.SwitchBranch(previous, name));
-                Notes.Clear();
+                if (previous.Stash == null) Notes.Clear();
             }
         }
         catch (Exception ex) { Log("Stopped. " + ex.Message); }
@@ -175,6 +193,11 @@ public partial class SyncWindow : Window
         Hint.Text="Pull and push   •   "+st.Alias+"/"+st.Branch;
         Count.Text="Changes   ("+st.Files.Length+")";
         Files.Text=st.Files.Length==0?"No uncommitted changes":string.Join("\n",st.Files);
+        if (st.Stash is { } stash)
+        {
+            Count.Text += $"   •   {stash.Files.Length} stashed for next push";
+            Files.Text += "\n\nStashed for next push\n" + string.Join("\n", stash.Files);
+        }
         Files.ScrollToHome();
     }
     bool Confirm(string text)=>Dispatcher.Invoke(()=>MessageBox.Show(this,text,"N8 Addon Sync",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
@@ -208,10 +231,13 @@ public partial class SyncWindow : Window
             var st=state!;
             if(st.Branch!=previous.Branch||st.Remote!=previous.Remote){Log("Destination changed. Review it before continuing.");return;}
             if(push){
-                if(st.Files.Length>0&&msg==""){Log("Write your changes in the description box first.");return;}
-                if(!st.Files.SequenceEqual(previous.Files)){Log("File list updated. Review the changes and click Push again.");return;}
+                if((st.Files.Length>0 || st.Stash!=null)&&msg==""){Log("Write your changes in the description box first.");return;}
+                if(st.Stash?.Hash!=previous.Stash?.Hash || !st.Files.SequenceEqual(previous.Files)){Log("File list updated. Review the changes and click Push again.");return;}
                 string remote=Destination.Text;
-                if(!Confirm((st.Files.Length==0?"Push existing commits":$"Commit all {st.Files.Length} listed changes and push local commits")+" to\n"+remote+"\n\nBranch: "+st.Branch+"\n\n"+(st.Target==st.Alias+"/"+st.Branch?"This updates the default branch directly. ":"")+"Continue?"))return;
+                var action = st.Stash == null
+                    ? (st.Files.Length==0?"Push existing commits":$"Commit all {st.Files.Length} listed changes and push local commits")
+                    : $"Restore {st.Stash.Files.Length} stashed files, commit them with {st.Files.Length} local changes and push";
+                if(!Confirm(action+" to\n"+remote+"\n\nBranch: "+st.Branch+"\n\n"+(st.Target==st.Alias+"/"+st.Branch?"This updates the default branch directly. ":"")+"Continue?"))return;
                 await Task.Run(()=>r.Push(st,msg));
                 Notes.Clear();
             }else await Task.Run(()=>r.Pull(st,Confirm));
