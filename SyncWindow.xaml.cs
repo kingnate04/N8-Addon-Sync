@@ -15,6 +15,9 @@ public partial class SyncWindow : Window
     Repo? repo;
     State? state;
     bool busy;
+    bool checking, offline;
+    readonly System.Windows.Threading.DispatcherTimer branchTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    readonly System.Windows.Forms.NotifyIcon notifications = new() { Text = "N8 Addon Sync" };
     [STAThread] public static void Main(string[] args)
     {
         if (Updater.Start(args)) return;
@@ -23,11 +26,20 @@ public partial class SyncWindow : Window
     public SyncWindow() {
         InitializeComponent();
         VersionLabel.Text = "v" + Updater.Current;
+        notifications.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        notifications.BalloonTipClicked += (_, _) => Dispatcher.Invoke(() =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+        });
+        branchTimer.Tick += PollBranches;
+        Closed += (_, _) => { branchTimer.Stop(); notifications.Dispose(); };
         Closing+=(s,e)=>{if(busy){e.Cancel=true;Log("Wait for Git to finish before closing.");}};
         Loaded+=(s,e)=>{
             string last=addons;
             try {if(File.Exists(config)) last=File.ReadAllText(config);}catch{}
             Populate(last);
+            branchTimer.Start();
         };
     }
     void Log(string text) {
@@ -60,6 +72,48 @@ public partial class SyncWindow : Window
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
     }
+    async void PollBranches(object? sender, EventArgs args)
+    {
+        if (checking || busy || repo == null || state == null || !state.NotifyBranches ||
+            Branch.IsDropDownOpen || Folders.IsDropDownOpen || OwnedWindows.Count != 0) return;
+        var selected = repo;
+        var snapshot = state;
+        checking = true;
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var changes = selected.PollBranches(snapshot);
+                return (changes, branches: selected.Branches(snapshot, false));
+            });
+            if (repo != selected || state != snapshot || busy) return;
+            offline = false;
+            if (!Branch.IsDropDownOpen && Branch.ItemsSource is string[] names && !names.SequenceEqual(result.branches))
+            {
+                Branch.ItemsSource = result.branches;
+                Branch.SelectedItem = snapshot.Branch;
+            }
+            Notify(selected, result.changes);
+        }
+        catch (Exception ex)
+        {
+            if (!offline && repo == selected) Log("Automatic branch check paused. Retrying in one minute. " + ex.Message);
+            offline = true;
+        }
+        finally { checking = false; }
+    }
+    void Notify(Repo selected, BranchNotice[] changes)
+    {
+        if (changes.Length == 0) return;
+        var lines = changes.Select(change =>
+            $"{(change.NewBranch ? "New branch" : "Push")} • {change.Name} ({change.Commit[..8]})").ToArray();
+        foreach (var line in lines) Log(line);
+        string message = string.Join("\n", lines.Take(3));
+        if (lines.Length > 3) message += $"\n+ {lines.Length - 3} more branches";
+        notifications.Visible = true;
+        notifications.ShowBalloonTip(8000, "N8 • " + Path.GetFileName(selected.Dir), message,
+            System.Windows.Forms.ToolTipIcon.Info);
+    }
     async void CheckBranches(object sender, RoutedEventArgs args)
     {
         if (busy || repo == null || state == null) return;
@@ -82,15 +136,22 @@ public partial class SyncWindow : Window
     {
         if (busy || repo == null || state == null) return;
         var selected = repo;
-        var dialog = new SettingsWindow(Path.GetFileName(selected.Dir), state.IgnoreDatabase) { Owner = this };
+        var dialog = new SettingsWindow(Path.GetFileName(selected.Dir), state.IgnoreDatabase, state.NotifyBranches) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         var ignore = dialog.IgnoreDatabase;
+        var notify = dialog.NotifyBranches;
+        var previous = state;
         SetBusy(true);
         try
         {
-            await Task.Run(() => selected.SetIgnoreDatabase(ignore));
+            await Task.Run(() =>
+            {
+                if (previous.IgnoreDatabase != ignore) selected.SetIgnoreDatabase(ignore);
+                if (previous.NotifyBranches != notify) selected.SetBranchNotifications(notify);
+            });
             await Read(selected);
-            Log(ignore ? "Ignoring resourceDatabase.rdb in this repository." : "Including resourceDatabase.rdb in this repository.");
+            if (!notify) notifications.Visible = false;
+            Log("Settings saved for " + Path.GetFileName(selected.Dir) + ".");
         }
         catch (Exception ex) { Log("Settings error. " + ex.Message); }
         finally { SetBusy(false); }
@@ -127,6 +188,7 @@ public partial class SyncWindow : Window
         if(Folders.SelectedItem is not DirectoryInfo folder||busy)return;
         if(repo!=null) drafts[repo.Dir]=Notes.Text;
         repo=new Repo(folder.FullName,Log);
+        offline = false;
         FolderPath.Text=folder.FullName;FolderPath.ToolTip=folder.FullName;
         Notes.Text=drafts.GetValueOrDefault(folder.FullName,"");
         Activity.Clear();Log("Checking "+folder.Name+"…");
@@ -216,8 +278,14 @@ public partial class SyncWindow : Window
         var result = await Task.Run(() =>
         {
             var current = r.Inspect();
-            var branches = r.Branches(current, refresh);
-            return (r.Inspect(), branches);
+            BranchNotice[] changes = Array.Empty<BranchNotice>();
+            if (refresh && current.NotifyBranches)
+            {
+                try { changes = r.PollBranches(current); }
+                catch (Exception ex) { Log("Using cached branches. " + ex.Message); }
+            }
+            var branches = r.Branches(current, refresh && !current.NotifyBranches);
+            return (r.Inspect(), branches, changes);
         });
         var st=state=result.Item1;
         var label=System.Text.RegularExpressions.Regex.Replace(st.Remote,@"^(?:https?://(?:[^/]+@)?|ssh://(?:[^/]+@)?|git@)","").Replace("github.com:","github.com/").Split('?','#')[0];
@@ -235,6 +303,7 @@ public partial class SyncWindow : Window
             Files.Text += "\n\nStashed for next push\n" + string.Join("\n", stash.Files);
         }
         Files.ScrollToHome();
+        Notify(r, result.changes);
     }
     bool Confirm(string text)=>Dispatcher.Invoke(()=>MessageBox.Show(this,text,"N8 Addon Sync",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
     async void Pull(object s,RoutedEventArgs e)=>await Execute(false);

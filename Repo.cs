@@ -8,10 +8,12 @@ using System.Collections.Generic;
 
 record QueuedStash(string Reference, string Hash, string[] Files);
 record BranchReport(string Name, string Commit, int Missing, int? OutsideMain, bool Updated);
+record BranchNotice(string Name, string Commit, bool NewBranch);
 record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
 {
     public QueuedStash? Stash { get; init; }
     public bool IgnoreDatabase { get; init; }
+    public bool NotifyBranches { get; init; } = true;
 }
 class Repo(string root, Action<string> log)
 {
@@ -22,11 +24,17 @@ class Repo(string root, Action<string> log)
             CreateNoWindow=true, RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8 };
         si.Environment["GIT_TERMINAL_PROMPT"]="0";
+        if (args[0] == "ls-remote" && args[1] == "--heads") si.Environment["GCM_INTERACTIVE"]="never";
         si.Environment["GIT_MERGE_AUTOEDIT"]="no";
         foreach(var a in args) si.ArgumentList.Add(a);
         using var p=Process.Start(si)!;
         var stdout=p.StandardOutput.ReadToEndAsync();
         var stderr=p.StandardError.ReadToEndAsync();
+        if (args[0] == "ls-remote" && !p.WaitForExit(15000))
+        {
+            p.Kill(entireProcessTree: true);
+            throw new TimeoutException("The remote branch check timed out.");
+        }
         p.WaitForExit();
         var output=stdout.Result.TrimEnd('\r','\n');
         var err=stderr.Result.Trim();
@@ -98,6 +106,10 @@ class Repo(string root, Action<string> log)
     {
         Git("config", "--local", DatabaseSetting, ignore ? "true" : "false");
     }
+    public void SetBranchNotifications(bool enabled)
+    {
+        Git("config", "--local", "n8.notifyBranches", enabled ? "true" : "false");
+    }
     public State Inspect()
     {
         if(!Directory.Exists(Path.Combine(Dir,".git"))&&!File.Exists(Path.Combine(Dir,".git")))
@@ -126,7 +138,11 @@ class Repo(string root, Action<string> log)
             files = files.Append("?? " + Database).ToArray();
         var upstream="refs/remotes/"+alias+"/"+branch;
         var pending=Ref(upstream)==""?"New remote branch":Git("rev-list","--count",upstream+"..HEAD")+" local commits ahead";
-        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending) { Stash = PendingStash(), IgnoreDatabase = ignore };
+        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending)
+        {
+            Stash = PendingStash(), IgnoreDatabase = ignore,
+            NotifyBranches = Try("config", "--local", "--bool", "--get", "n8.notifyBranches") != "false"
+        };
     }
     const string StashLabel = "N8 Addon Sync next push ";
     QueuedStash? PendingStash()
@@ -166,18 +182,44 @@ class Repo(string root, Action<string> log)
             throw new Exception("The branch or files changed. Review the updated list and try again.");
         return now;
     }
-    public BranchReport[] CheckBranches(State state)
+    Dictionary<string,string> RemoteTips(string alias)
     {
-        Check(state);
-        string prefix = "refs/remotes/" + state.Alias + "/";
-        Dictionary<string,string> Tips() => Git("for-each-ref", "--format=%(refname)%09%(objectname)", prefix)
+        string prefix = "refs/remotes/" + alias + "/";
+        return Git("for-each-ref", "--format=%(refname)%09%(objectname)", prefix)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Split('\t'))
             .Where(parts => parts[0] != prefix + "HEAD")
             .ToDictionary(parts => parts[0][prefix.Length..], parts => parts[1]);
-        var before = Tips();
+    }
+    void FetchBranches(State state)
+    {
+        string prefix = "refs/remotes/" + state.Alias + "/";
         Git("fetch", "--prune", "--no-tags", state.Alias, "+refs/heads/*:" + prefix + "*");
-        var remote = Tips();
+    }
+    public BranchNotice[] PollBranches(State state)
+    {
+        if (!state.NotifyBranches) return Array.Empty<BranchNotice>();
+        var before = RemoteTips(state.Alias);
+        const string prefix = "refs/heads/";
+        var heads = Git("ls-remote", "--heads", "--", state.Alias)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t'))
+            .ToDictionary(parts => parts[1][prefix.Length..], parts => parts[0]);
+        if (heads.Count == before.Count && heads.All(pair => before.TryGetValue(pair.Key, out var old) && old == pair.Value))
+            return Array.Empty<BranchNotice>();
+        FetchBranches(state);
+        var after = RemoteTips(state.Alias);
+        if (before.Count == 0) return Array.Empty<BranchNotice>();
+        return after.Where(pair => !before.TryGetValue(pair.Key, out var old) || old != pair.Value)
+            .Where(pair => Ref("refs/heads/" + pair.Key) != pair.Value)
+            .Select(pair => new BranchNotice(pair.Key, pair.Value, !before.ContainsKey(pair.Key))).ToArray();
+    }
+    public BranchReport[] CheckBranches(State state)
+    {
+        Check(state);
+        var before = RemoteTips(state.Alias);
+        FetchBranches(state);
+        var remote = RemoteTips(state.Alias);
         if (remote.Count == 0) throw new Exception("The remote has no branches.");
         remote.TryGetValue("main", out var main);
         int Missing(string basis, string tip) => basis == tip ? 0 :
@@ -196,7 +238,7 @@ class Repo(string root, Action<string> log)
     {
         if (refresh)
         {
-            try { Git("fetch", "--no-tags", "--prune", state.Alias); }
+            try { FetchBranches(state); }
             catch (Exception ex) { log("Using cached branches. " + ex.Message); }
         }
         string prefix = "refs/remotes/" + state.Alias + "/";

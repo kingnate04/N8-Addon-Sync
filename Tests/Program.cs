@@ -186,4 +186,34 @@ if(changes.Single(branch=>branch.Name=="main").OutsideMain!=0)throw new Exceptio
 if(queued.CheckBranches(queued.Inspect()).Any(branch=>branch.Updated))throw new Exception("Stale update indicator");
 if(queued.Inspect().Stash==null || File.ReadAllText(Path.Combine(clone,"ordinary.txt"))!="conflicting edit")
  throw new Exception("Branch check changed the checkout");
+var watching = queued.Inspect();
+mod.CreateBranch(mod.Inspect(),"team/props");
+if(mod.PollBranches(mod.Inspect()).Length!=0)throw new Exception("Self notification");
+var createdNotice = queued.PollBranches(watching).Single();
+if(!createdNotice.NewBranch || createdNotice.Name!="team/props" || !queued.Branches(watching,false).Contains("team/props"))
+ throw new Exception("New branch alert");
+if(queued.PollBranches(watching).Length!=0)throw new Exception("Repeated branch alert");
+File.WriteAllText("asset.txt","teammate edit");
+mod.Push(mod.Inspect(),"New teammate update");
+var pushed = queued.PollBranches(watching).Single();
+if(pushed.NewBranch || pushed.Name!="team/props" || pushed.Commit!=mod.Inspect().Head)
+ throw new Exception("Push alert");
+if(queued.PollBranches(watching).Length!=0 || queued.Inspect().Head!=watching.Head ||
+   queued.Inspect().Stash?.Hash!=watching.Stash?.Hash || !queued.Inspect().Files.SequenceEqual(watching.Files))
+ throw new Exception("Repeated push alert or changed checkout");
+queued.SetBranchNotifications(false);
+File.WriteAllText("asset.txt","another teammate edit");
+mod.Push(mod.Inspect(),"Muted notification");
+if(queued.Inspect().NotifyBranches || queued.PollBranches(queued.Inspect()).Length!=0)
+ throw new Exception("Muted notifications");
+G("clone -q --single-branch --branch hydra origin single");
+var single = new Repo(Path.Combine(Environment.CurrentDirectory,"single"), Console.WriteLine);
+var singleState = single.Inspect();
+if(single.Branches(singleState,false).Length!=1)throw new Exception("Expected a single-branch clone");
+single.PollBranches(singleState);
+if(!single.Branches(singleState,false).Contains("team/props"))throw new Exception("Single-branch discovery");
+G("clone -q --single-branch --branch hydra origin muted");
+var muted = new Repo(Path.Combine(Environment.CurrentDirectory,"muted"), Console.WriteLine);
+muted.SetBranchNotifications(false);
+if(!muted.Branches(muted.Inspect(),true).Contains("main"))throw new Exception("Manual branch refresh");
 Console.WriteLine("PASS");
