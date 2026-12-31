@@ -307,6 +307,11 @@ public partial class SyncWindow : Window
     }
     bool Confirm(string text)=>Dispatcher.Invoke(()=>MessageBox.Show(this,text,"N8 Addon Sync",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
     async void Pull(object s,RoutedEventArgs e)=>await Execute(false);
+    bool? ChooseConflict(PullConflict conflict) => Dispatcher.Invoke<bool?>(() =>
+    {
+        var dialog = new ConflictWindow(conflict) { Owner = this };
+        return dialog.ShowDialog() == true ? dialog.KeepLocal : null;
+    });
     async void Push(object s,RoutedEventArgs e)=>await Execute(true);
     async void MergeAll(object sender, RoutedEventArgs args)
     {
@@ -345,8 +350,9 @@ public partial class SyncWindow : Window
                 if(!Confirm(action+" to\n"+remote+"\n\nBranch: "+st.Branch+"\n\n"+(st.Target==st.Alias+"/"+st.Branch?"This updates the default branch directly. ":"")+"Continue?"))return;
                 await Task.Run(()=>r.Push(st,msg));
                 Notes.Clear();
-            }else await Task.Run(()=>r.Pull(st,Confirm));
-        }catch(Exception ex){Log("Stopped. "+ex.Message);}
+            }else await Task.Run(()=>r.Pull(st,ChooseConflict));
+        }catch(OperationCanceledException ex){Log(ex.Message);}
+        catch(Exception ex){Log("Stopped. "+ex.Message);}
         finally{
             try{await Read(r);}catch(Exception ex){Log(ex.Message);}
             SetBusy(false);

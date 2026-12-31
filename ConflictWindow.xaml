@@ -1,0 +1,14 @@
+<Window x:Class="ConflictWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pull conflict" Width="520" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="#F3F6FA" Foreground="#152842" FontFamily="Segoe UI" FontSize="14" ShowInTaskbar="False">
+    <StackPanel Margin="24">
+        <TextBlock Text="Which version should stay?" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock x:Name="FileName" Margin="0,12,0,14" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#203B62"/>
+        <TextBlock x:Name="Details" TextWrapping="Wrap" Foreground="#536781"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+            <Button Content="Cancel pull" IsCancel="True" Padding="14,9" Margin="0,0,8,0"/>
+            <Button x:Name="Mine" Content="Keep mine" Click="KeepMine" Padding="16,9" Margin="0,0,8,0" Background="#203B62" Foreground="White"/>
+            <Button x:Name="Incoming" Click="UseIncoming" Padding="16,9" Background="#58E2BE" FontWeight="SemiBold" MaxWidth="190"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

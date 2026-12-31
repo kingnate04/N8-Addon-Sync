@@ -22,6 +22,8 @@ Choose a repository and select a branch from the Branch menu. Confirm the switch
 
 **Pull** updates the current branch from its remote counterpart and remote main when available. It temporarily saves uncommitted work, including untracked files, then restores it for further editing. If changes conflict, review the files listed in the activity log. **Push** uses the latest working files and publishes only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
+For a file conflict, choose **Keep mine** or **Use main** (or the named incoming branch). Each choice keeps one whole file. Cancel pull to keep the original checkout. N8 retains a separate Git recovery stash when resolving conflicts involving uncommitted edits. It is separate from the next Push. Folder and rename conflicts can require manual review.
+
 ## Publishing
 
 Push changes to main. GitHub Actions runs the Git tests, builds the self-contained EXE and publishes a numbered release. Check the Actions tab for failures. Keep the release asset name and version format intact. Only grant repository write access to trusted maintainers because releases run on users' computers.

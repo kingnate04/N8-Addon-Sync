@@ -9,6 +9,7 @@ using System.Collections.Generic;
 record QueuedStash(string Reference, string Hash, string[] Files);
 record BranchReport(string Name, string Commit, int Missing, int? OutsideMain, bool Updated);
 record BranchNotice(string Name, string Commit, bool NewBranch);
+record PullConflict(string File, string Source, bool LocalDeleted, bool IncomingDeleted);
 record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
 {
     public QueuedStash? Stash { get; init; }
@@ -18,12 +19,18 @@ record State(string Branch, string Head, string[] Files, string Target, string R
 class Repo(string root, Action<string> log)
 {
     public readonly string Dir=root;
+    string? temporaryIndex;
     string Run(bool allowFailure, params string[] args)
     {
         var si=new ProcessStartInfo("git.exe") { WorkingDirectory=Dir, UseShellExecute=false,
             CreateNoWindow=true, RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8 };
         si.Environment["GIT_TERMINAL_PROMPT"]="0";
+        if (temporaryIndex != null)
+        {
+            si.Environment["GIT_INDEX_FILE"] = temporaryIndex;
+            si.Environment["GIT_LITERAL_PATHSPECS"] = "1";
+        }
         if (args[0] == "ls-remote" && args[1] == "--heads") si.Environment["GCM_INTERACTIVE"]="never";
         si.Environment["GIT_MERGE_AUTOEDIT"]="no";
         foreach(var a in args) si.ArgumentList.Add(a);
@@ -38,7 +45,7 @@ class Repo(string root, Action<string> log)
         p.WaitForExit();
         var output=stdout.Result.TrimEnd('\r','\n');
         var err=stderr.Result.Trim();
-        if(p.ExitCode==0) return output;
+        if(p.ExitCode==0 || (p.ExitCode==1 && args[0]=="merge-tree" && args.Contains("--name-only"))) return output;
         if(allowFailure) return "";
         var msg=args[0]=="merge-tree" && output.Length>0 ? output : err.Length>0?err:output;
         throw new Exception(Regex.Replace(msg.Length>0?msg:"Git could not complete "+args[0],@"https?://[^/\s]+@", "https://"));
@@ -325,7 +332,7 @@ class Repo(string root, Action<string> log)
         }
         log("Switched to " + branch + ".");
     }
-    public void Pull(State state, Func<string,bool> confirm)
+    public void Pull(State state, Func<PullConflict,bool?>? choose = null)
     {
         Check(state);
         log("Checking " + state.Alias + "…");
@@ -333,6 +340,7 @@ class Repo(string root, Action<string> log)
         Check(state);
         var tips = RemoteTips(state.Alias);
         var result = state.Head;
+        var latestSource = state.Branch;
         foreach (var branch in new[] { state.Branch, "main" }.Distinct())
         {
             if (!tips.TryGetValue(branch, out var incoming))
@@ -343,6 +351,7 @@ class Repo(string root, Action<string> log)
                 continue;
             }
             if (Git("rev-list", "--count", result + ".." + incoming) == "0") continue;
+            latestSource = branch;
             var source = state.Alias + "/" + branch;
             log("Checking " + source + " for conflicts…");
             if (Git("rev-list", "--count", incoming + ".." + result) == "0")
@@ -350,15 +359,7 @@ class Repo(string root, Action<string> log)
                 result = incoming;
                 continue;
             }
-            var tree = Try("merge-tree", "--write-tree", result, incoming);
-            if (tree == "")
-            {
-                var conflicts = MergeConflicts(result, incoming);
-                if (conflicts.Length != 1 || conflicts[0] != Database)
-                    throw new Exception("Merge needs review. Your files are unchanged.\n" + string.Join("\n", conflicts));
-                if (!confirm("Only resourceDatabase.rdb conflicts with " + source + ". Use its committed copy?")) return;
-                tree = Git("merge-tree", "--write-tree", "-Xtheirs", result, incoming);
-            }
+            var tree = MergeTree(result, incoming, branch, choose, out _);
             result = Git("commit-tree", tree, "-p", result, "-p", incoming,
                 "-m", $"N8 Merge {source} into {state.Branch}");
         }
@@ -380,12 +381,18 @@ class Repo(string root, Action<string> log)
             saved = Ref("refs/stash");
             if (saved == "" || saved == previous) throw new Exception("Git could not save your edits. Pull stopped.");
         }
+        string? resolvedTree = null;
         try
         {
+            if (saved != null)
+            {
+                var local = LocalSnapshot(saved, state.Head);
+                var merged = MergeTree(result, local, latestSource, choose, out var conflicts, localEdit: true);
+                if (conflicts) resolvedTree = merged;
+            }
             var current = Inspect();
             if (current.Head != state.Head || current.Branch != state.Branch || current.Files.Length != 0)
                 throw new Exception("The working folder changed during Pull.");
-            if (saved != null) CheckLocalChanges(result, saved);
             Git("merge", "--ff-only", "--no-overwrite-ignore", result);
         }
         catch
@@ -396,48 +403,80 @@ class Repo(string root, Action<string> log)
         }
         if (saved != null)
         {
-            RestorePullFiles(saved, false);
+            if (resolvedTree == null) RestorePullFiles(saved, false);
+            else
+            {
+                // Apply only the resolved working files. Keep the original stash for recovery,
+                // separate from any stash explicitly queued for the next push.
+                var paths = Git("diff", "--name-only", "--no-renames", "-z", result, resolvedTree)
+                    .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                if (paths.Length > 0)
+                    Git(new[]{"--literal-pathspecs","restore","--worktree","--source=" + resolvedTree,"--"}
+                        .Concat(paths).ToArray());
+                log("Original edits saved in Git stash " + saved[..8] + " for recovery.");
+            }
             log("Local edits restored. Keep editing them and Push when ready.");
         }
         log("Pull complete on " + state.Branch + ". Backup: " + backup);
     }
 
-    string[] MergeConflicts(string first, string second)
+    string LocalSnapshot(string saved, string head)
     {
-        try { Git("merge-tree", "--write-tree", "--name-only", "--no-messages", first, second); }
-        catch (Exception ex)
-        {
-            var lines = ex.Message.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length > 1 && Regex.IsMatch(lines[0], "^[a-f0-9]{40,64}$")) return lines[1..];
-            throw;
-        }
-        throw new Exception("The merge result changed. Try Pull again.");
-    }
-
-    void CheckLocalChanges(string result, string saved)
-    {
-        if (Try("merge-tree", "--write-tree", result, saved) == "")
-            throw new Exception("Local edits conflict with incoming changes. Pull stopped.\n" +
-                string.Join("\n", MergeConflicts(result, saved)));
         var untracked = Ref(saved + "^3");
-        if (untracked == "") return;
-        string[] Paths(string commit) => Git("ls-tree", "-r", "--name-only", "-z", commit)
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        var incoming = new HashSet<string>(Paths(result), StringComparer.OrdinalIgnoreCase);
-        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in incoming)
-            for (var index = path.LastIndexOf('/'); index > 0; index = path.LastIndexOf('/', index - 1))
-                if (!directories.Add(path[..index])) break;
-        foreach (var file in Paths(untracked))
+        if (untracked == "") return saved;
+        // Build a complete local tree without adding untracked files to the real index.
+        var directory = Directory.CreateTempSubdirectory("n8-index-");
+        try
         {
-            bool collision = incoming.Contains(file) || directories.Contains(file);
-            for (var index = file.LastIndexOf('/'); !collision && index > 0; index = file.LastIndexOf('/', index - 1))
-                collision = incoming.Contains(file[..index]);
-            if (collision)
-                throw new Exception("Incoming files overlap your local work. Pull stopped.\n" + file);
+            var scratch = new Repo(Dir, log) { temporaryIndex = Path.Combine(directory.FullName, "index") };
+            scratch.Git("read-tree", "--empty");
+            var empty = scratch.Git("write-tree");
+            scratch.Git("read-tree", "-m", empty, saved, untracked);
+            return Git("commit-tree", scratch.Git("write-tree"), "-p", head, "-m", "N8 local work preview");
         }
+        finally { directory.Delete(true); }
     }
 
+    string MergeTree(string first, string second, string source, Func<PullConflict,bool?>? choose,
+        out bool conflicts, bool localEdit = false)
+    {
+        var entries = Git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", first, second)
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (entries.Length == 0 || !Regex.IsMatch(entries[0], "^[a-f0-9]{40,64}$"))
+            throw new Exception("Git could not preview the merge.");
+        conflicts = entries.Length > 1;
+        if (!conflicts) return entries[0];
+        if (choose == null) throw new Exception("Merge needs review. " + string.Join("\n", entries.Skip(1)));
+        var mine = localEdit ? second : first;
+        var incoming = localEdit ? first : second;
+        var directory = Directory.CreateTempSubdirectory("n8-index-");
+        try
+        {
+            var scratch = new Repo(Dir, log) { temporaryIndex = Path.Combine(directory.FullName, "index") };
+            scratch.Git("read-tree", entries[0]);
+            foreach (var file in entries.Skip(1).Distinct())
+            {
+                string Entry(string commit) => scratch.Git("ls-tree", "-z", commit, "--", file);
+                var local = Entry(mine);
+                var remote = Entry(incoming);
+                if ((local == "" && remote == "") || local.TrimEnd('\0').Contains('\0') || remote.TrimEnd('\0').Contains('\0') ||
+                    local.StartsWith("040000 ") || remote.StartsWith("040000 "))
+                    throw new Exception("This folder or rename conflict needs manual review. " + file);
+                var keep = choose(new PullConflict(file, source, local == "", remote == ""));
+                if (keep == null) throw new OperationCanceledException("Pull cancelled. Your edits are unchanged.");
+                var chosen = keep.Value ? local : remote;
+                if (chosen == "") scratch.Git("update-index", "--force-remove", "--", file);
+                else
+                {
+                    var info = chosen.Split('\t')[0].Split(' ');
+                    scratch.Git("update-index", "--add", "--cacheinfo", info[0], info[2], file);
+                }
+                log(file + " • " + (keep.Value ? "Kept mine" : "Used " + source));
+            }
+            return scratch.Git("write-tree");
+        }
+        finally { directory.Delete(true); }
+    }
     void RestorePullFiles(string saved, bool original)
     {
         try

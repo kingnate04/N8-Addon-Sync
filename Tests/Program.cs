@@ -35,8 +35,8 @@ void RemoteEdit(string file, string value)
 RemoteEdit(db,"incoming\0");
 File.WriteAllText(db,"unsaved\0");
 var r=new Repo(Environment.CurrentDirectory,Console.WriteLine);
-try {r.Pull(r.Inspect(),x=>true);throw new Exception("Database conflict was missed");}
-catch(Exception e) when(e.Message.StartsWith("Local edits conflict")){}
+try {r.Pull(r.Inspect(),x=>null);throw new Exception("Database conflict was missed");}
+catch(OperationCanceledException){}
 if(File.ReadAllText(db)!="unsaved\0")throw new Exception("Lost local database");
 G("restore resourceDatabase.rdb");
 r.Pull(r.Inspect(),x=>true);
@@ -59,12 +59,12 @@ G("diff --exit-code origin/personal HEAD -- local-car.txt");
 if(File.ReadAllText("local-car.txt")!="edited after pull")throw new Exception("Stale stash was pushed");
 if(r.Inspect().Files.Length!=0)throw new Exception("dirty");
 Main("new file.txt","incompatible");
-try {r.Pull(r.Inspect(),x=>true);throw new Exception("Expected main conflict");}
+try {r.Pull(r.Inspect());throw new Exception("Expected main conflict");}
 catch(Exception e) when(e.Message.StartsWith("Merge needs")){}
 if(File.ReadAllText("new file.txt")!="added")throw new Exception("Overwrote personal file");
 Edit("conflict.txt","local");
 RemoteEdit("conflict.txt","remote");
-try {r.Pull(r.Inspect(),x=>true);throw new Exception("conflict");}catch(Exception e)when(e.Message.StartsWith("Merge needs")){}
+try {r.Pull(r.Inspect());throw new Exception("conflict");}catch(Exception e)when(e.Message.StartsWith("Merge needs")){}
 if(File.ReadAllText("new file.txt")!="added")throw new Exception("overwritten");
 bool ConfirmMerge(string prompt) => prompt.Contains("personal") && prompt.Contains("hydra");
 G("switch -qc hydra main");
@@ -256,8 +256,43 @@ G("push -q origin main");
 G("switch -q hydra");
 var original = muted.Inspect();
 File.WriteAllText("collision.txt","my untracked version");
-try {muted.Pull(muted.Inspect(),x=>true);throw new Exception("Missed untracked collision");}
-catch(Exception e) when(e.Message.StartsWith("Incoming files overlap")){}
+try {muted.Pull(muted.Inspect(),x=>null);throw new Exception("Missed untracked collision");}
+catch(OperationCanceledException){}
 if(muted.Inspect().Head!=original.Head || File.ReadAllText("collision.txt")!="my untracked version")
  throw new Exception("Lost untracked edits");
+File.WriteAllText("local extra.txt","keep");
+muted.Pull(muted.Inspect(), conflict =>
+{
+ if(conflict.File==db) return false;
+ if(conflict.Source!="main" || conflict.File!="collision.txt")throw new Exception("Wrong conflict source");
+ return true;
+});
+if(File.ReadAllText("collision.txt")!="my untracked version" || File.ReadAllText("local extra.txt")!="keep" ||
+   muted.Inspect().Branch!="hydra" || muted.Inspect().Stash!=null)throw new Exception("Keep mine failed");
+G("merge-base --is-ancestor origin/main HEAD");
+G("add .");
+G("commit -qm local");
+G("switch -q main");
+Edit("collision.txt","new remote");
+Edit("local extra.txt","new remote extra");
+G("push -q origin main");
+G("switch -q hydra");
+var beforeChoices = muted.Inspect();
+try {muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt" ? true : null);throw new Exception("Failed cancellation");}
+catch(OperationCanceledException){}
+if(muted.Inspect().Head!=beforeChoices.Head || File.ReadAllText("local extra.txt")!="keep")
+ throw new Exception("Cancellation changed committed work");
+muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt");
+if(File.ReadAllText("collision.txt")!="my untracked version" || File.ReadAllText("local extra.txt")!="new remote extra" ||
+   muted.Inspect().Files.Length!=0)throw new Exception("Mixed choices failed");
+G("switch -q main");
+Edit("local extra.txt","incoming edit");
+G("push -q origin main");
+G("switch -q hydra");
+File.WriteAllText("local extra.txt","uncommitted edit");
+File.WriteAllText("unrelated.txt","untouched work");
+muted.Pull(muted.Inspect(), conflict=>false);
+if(File.ReadAllText("local extra.txt")!="incoming edit" || File.ReadAllText("unrelated.txt")!="untouched work" ||
+   muted.Inspect().Stash!=null)throw new Exception("Incoming choice failed");
+G("stash list");
 Console.WriteLine("PASS");
