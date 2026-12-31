@@ -14,6 +14,7 @@
 <Border Background="#112038" Padding="26,18"><DockPanel>
 <Border DockPanel.Dock="Left" Background="#58E2BE" CornerRadius="9" Padding="9,5" Margin="0,0,14,0"><TextBlock FontWeight="Bold" FontSize="21" Text="N8"/></Border>
 <Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Check for updates" Click="CheckUpdates" Background="#203B62" Foreground="White" FontSize="13" Margin="12,0,0,0"/>
+<Button x:Name="SettingsButton" DockPanel.Dock="Right" Content="Settings" Click="Settings" Background="#203B62" Foreground="White" FontSize="13" Margin="12,0,0,0"/>
 <TextBlock x:Name="VersionLabel" Text="GITHUB" DockPanel.Dock="Right" Foreground="#ABC1D8" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
 <TextBlock Text="Addon Sync" FontSize="23" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center"/>
 </DockPanel></Border>

@@ -51,12 +51,30 @@ public partial class SyncWindow : Window
     void SetBusy(bool value){
         busy=value;
         UpdateButton.IsEnabled=!value;
+        SettingsButton.IsEnabled=!value&&state!=null;
         Picker.IsEnabled=Notes.IsEnabled=!value;
         CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
         StashButton.IsEnabled = !value && state != null && state.Files.Length > 0 && state.Stash == null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
+    }
+    async void Settings(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state == null) return;
+        var selected = repo;
+        var dialog = new SettingsWindow(Path.GetFileName(selected.Dir), state.IgnoreDatabase) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        var ignore = dialog.IgnoreDatabase;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => selected.SetIgnoreDatabase(ignore));
+            await Read(selected);
+            Log(ignore ? "Ignoring resourceDatabase.rdb in this repository." : "Including resourceDatabase.rdb in this repository.");
+        }
+        catch (Exception ex) { Log("Settings error. " + ex.Message); }
+        finally { SetBusy(false); }
     }
     void DownloadMod(object sender, RoutedEventArgs args)
     {

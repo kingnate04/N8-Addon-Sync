@@ -10,6 +10,7 @@ record QueuedStash(string Reference, string Hash, string[] Files);
 record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
 {
     public QueuedStash? Stash { get; init; }
+    public bool IgnoreDatabase { get; init; }
 }
 class Repo(string root, Action<string> log)
 {
@@ -90,6 +91,12 @@ class Repo(string root, Action<string> log)
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
         }
     }
+    const string Database = "resourceDatabase.rdb";
+    const string DatabaseSetting = "n8.ignoreResourceDatabase";
+    public void SetIgnoreDatabase(bool ignore)
+    {
+        Git("config", "--local", DatabaseSetting, ignore ? "true" : "false");
+    }
     public State Inspect()
     {
         if(!Directory.Exists(Path.Combine(Dir,".git"))&&!File.Exists(Path.Combine(Dir,".git")))
@@ -109,9 +116,16 @@ class Repo(string root, Action<string> log)
         if(!target.StartsWith(alias+"/")) target=alias+"/"+(Ref("refs/remotes/"+alias+"/main")!=""?"main":Ref("refs/remotes/"+alias+"/master")!=""?"master":branch);
         var files=Git("-c","core.quotePath=false","status","--porcelain=v1","-z","--untracked-files=all","--no-renames")
             .Split('\0',StringSplitOptions.RemoveEmptyEntries);
+        var setting = Try("config", "--local", "--bool", "--get", DatabaseSetting);
+        var ignore = setting == "true" || (setting == "" && Try("check-ignore", "--no-index", "--", Database) != "");
+        if (ignore)
+            files = files.Where(file => !file[3..].Equals(Database, StringComparison.OrdinalIgnoreCase)).ToArray();
+        else if (File.Exists(Path.Combine(Dir, Database)) && !files.Any(file => file[3..].Equals(Database, StringComparison.OrdinalIgnoreCase))
+            && Ref("HEAD:" + Database) == "" && Try("ls-files", "--", Database) == "")
+            files = files.Append("?? " + Database).ToArray();
         var upstream="refs/remotes/"+alias+"/"+branch;
         var pending=Ref(upstream)==""?"New remote branch":Git("rev-list","--count",upstream+"..HEAD")+" local commits ahead";
-        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending) { Stash = PendingStash() };
+        return new(branch,Git("rev-parse","HEAD"),files,target,remote,alias,pending) { Stash = PendingStash(), IgnoreDatabase = ignore };
     }
     const string StashLabel = "N8 Addon Sync next push ";
     QueuedStash? PendingStash()
@@ -130,7 +144,14 @@ class Repo(string root, Action<string> log)
         Check(state);
         if (state.Stash != null) throw new Exception("A stash is already queued. Push it before stashing again.");
         if (state.Files.Length == 0) throw new Exception("There are no changes to stash.");
-        Git("stash", "push", "--include-untracked", "-m", StashLabel + Guid.NewGuid().ToString("N"));
+        var label = StashLabel + Guid.NewGuid().ToString("N");
+        if (state.IgnoreDatabase && Try("check-ignore", "--", Database) == "")
+            Git("stash", "push", "--include-untracked", "-m", label, "--", ".", ":(exclude,top,icase)" + Database);
+        else
+        {
+            IncludeIgnoredDatabase(state);
+            Git("stash", "push", "--include-untracked", "-m", label);
+        }
         var after = Inspect();
         if (after.Stash == null || after.Files.Length != 0)
             throw new Exception("Check the remaining changes before switching branches.");
@@ -140,7 +161,7 @@ class Repo(string root, Action<string> log)
     {
         var now=Inspect();
         if(expected.Branch!=now.Branch || expected.Head!=now.Head || expected.Remote!=now.Remote || expected.Alias!=now.Alias ||
-           now.Stash?.Hash != expected.Stash?.Hash || (compareFiles&&!now.Files.SequenceEqual(expected.Files)))
+           now.IgnoreDatabase != expected.IgnoreDatabase || now.Stash?.Hash != expected.Stash?.Hash || (compareFiles&&!now.Files.SequenceEqual(expected.Files)))
             throw new Exception("The branch or files changed. Review the updated list and try again.");
         return now;
     }
@@ -308,13 +329,22 @@ class Repo(string root, Action<string> log)
             state.Alias, result + ":refs/heads/main");
         log("Merge complete. Updated " + state.Alias + "/main. Use Pull to update your local branch.");
     }
+    void IncludeIgnoredDatabase(State state)
+    {
+        if (state.Files.Contains("?? " + Database) && Try("check-ignore", "--", Database) != "")
+            Git("add", "-f", "--", Database);
+    }
     public void Push(State state,string message)
     {
         var current = Check(state);
+        if (state.IgnoreDatabase && Git("diff", "--cached", "--name-only", "--", Database) != "")
+            throw new Exception("The database is already staged. Unstage it or turn off Ignore in Settings before pushing.");
         if ((state.Files.Length != 0 || state.Stash != null) && string.IsNullOrWhiteSpace(message))
             throw new Exception("Write a description of your changes first.");
         if (current.Stash is { } stash)
         {
+            if (state.IgnoreDatabase && stash.Files.Contains(Database, StringComparer.OrdinalIgnoreCase))
+                throw new Exception("Your queued stash contains the database. Turn off Ignore in Settings to include it.");
             if (current.Files.Select(file => file[3..]).Intersect(stash.Files, StringComparer.OrdinalIgnoreCase).Any())
                 throw new Exception("A file has both local and stashed changes. Review it before pushing.");
             log("Restoring the queued stash on " + current.Branch + "…");
@@ -329,7 +359,13 @@ class Repo(string root, Action<string> log)
         }
         if(state.Files.Length>0) {
             log("Staging changes…");
-            Git("add","-A","--",".");
+            if (state.IgnoreDatabase && Try("check-ignore", "--", Database) == "")
+                Git("add", "-A", "--", ".", ":(exclude,top,icase)" + Database);
+            else
+            {
+                Git("add","-A","--",".");
+                if (!state.IgnoreDatabase) IncludeIgnoredDatabase(state);
+            }
             var staged=Git("-c","core.quotePath=false","diff","--cached","--name-only","--no-renames","-z").Split('\0',StringSplitOptions.RemoveEmptyEntries);
             if(staged.Except(state.Files.Select(x=>x[3..])).Any()) throw new Exception("Additional files appeared during staging. Review the list before pushing.");
             if(Git("diff","--cached","--name-only")!="") {
