@@ -213,8 +213,25 @@ var singleState = single.Inspect();
 if(single.Branches(singleState,false).Length!=1)throw new Exception("Expected a single-branch clone");
 single.PollBranches(singleState);
 if(!single.Branches(singleState,false).Contains("team/props"))throw new Exception("Single-branch discovery");
+single.SwitchBranch(single.Inspect(),"main");
+if(single.Inspect().Branch!="main" || single.Inspect().Files.Length!=0)throw new Exception("Single-branch switch");
+Directory.SetCurrentDirectory(single.Dir);
+G("rev-parse --verify main@{upstream}");
+single.CreateBranch(single.Inspect(),"single-new");
+G("rev-parse --verify single-new@{upstream}");
+Directory.SetCurrentDirectory(root);
 G("clone -q --single-branch --branch hydra remote.git muted");
 var muted = new Repo(Path.Combine(Environment.CurrentDirectory,"muted"), Console.WriteLine);
 muted.SetBranchNotifications(false);
 if(!muted.Branches(muted.Inspect(),true).Contains("main"))throw new Exception("Manual branch refresh");
+Directory.SetCurrentDirectory(muted.Dir);
+G("restore --source=origin/main --staged --worktree -- .");
+File.WriteAllText("extra.txt","unrelated edit");
+try {muted.SwitchBranch(muted.Inspect(),"main");throw new Exception("Unrelated edits accepted");}
+catch(Exception e)when(e.Message.StartsWith("This branch has different commits")){}
+File.Delete("extra.txt");
+if(muted.Inspect().Files.Length==0)throw new Exception("Missing staged test changes");
+muted.SwitchBranch(muted.Inspect(),"main");
+if(muted.Inspect().Branch!="main" || muted.Inspect().Files.Length!=0)throw new Exception("Failed switch recovery");
+G("rev-parse --verify main@{upstream}");
 Console.WriteLine("PASS");

@@ -249,6 +249,19 @@ class Repo(string root, Action<string> log)
             .Select(name => name.StartsWith(local) ? name[local.Length..] : name[prefix.Length..])
             .Append(state.Branch).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToArray();
     }
+    void EnsureTracking(string alias, string branch)
+    {
+        // A single-branch clone can fetch other tips explicitly, but Git needs a
+        // configured mapping before it can use one as an upstream during checkout.
+        string key = "remote." + alias + ".fetch";
+        string prefix = "refs/heads/";
+        string destination = "refs/remotes/" + alias + "/";
+        var mappings = Try("config", "--get-all", key).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => value.TrimStart('+'));
+        var specific = prefix + branch + ":" + destination + branch;
+        if (!mappings.Contains(prefix + "*:" + destination + "*") && !mappings.Contains(specific))
+            Git("config", "--local", "--add", key, "+" + specific);
+    }
     public void CreateBranch(State state, string branch)
     {
         // Only the confirmed commit is published. New working files can arrive while the dialog is open.
@@ -258,6 +271,7 @@ class Repo(string root, Action<string> log)
             throw new Exception("Choose a valid Git branch name, such as hydra or props/doors.");
         if (Branches(state, false).Contains(branch, StringComparer.OrdinalIgnoreCase))
             throw new Exception("That branch already exists. Select it in the Branch menu.");
+        EnsureTracking(state.Alias, branch);
         var target = "refs/heads/" + branch;
         log("Creating " + branch + " on " + state.Alias + "…");
         // An empty lease requires the remote branch to be absent, even if another user creates it concurrently.
@@ -281,8 +295,18 @@ class Repo(string root, Action<string> log)
             throw new Exception("Branch unavailable. Refresh the branch list.");
         var local = Ref("refs/heads/" + branch);
         var target = local != "" ? local : Ref("refs/remotes/" + state.Alias + "/" + branch);
+        if (target == "") throw new Exception("Branch unavailable. Refresh the branch list.");
         if (current.Files.Length != 0 && target != state.Head)
-            throw new Exception("This branch has different commits. Push or stash your edits before switching.");
+        {
+            // A failed Git switch may already have written the destination tree
+            // to the index and working folder. Only finish an exact match.
+            bool matches = current.Files.All(file => file[1] == ' ' && file[0] != '?') &&
+                Git("diff", "--no-ext-diff", "--cached", "--name-only", target, "--") == "" &&
+                Git("diff", "--no-ext-diff", "--name-only", "--") == "";
+            if (!matches)
+                throw new Exception("This branch has different commits. Push or stash your edits before switching.");
+            log("Staged files match " + branch + ". Finishing the switch.");
+        }
         if (local != "")
         {
             var remote = Try("config", "--get", "branch." + branch + ".remote");
@@ -292,6 +316,7 @@ class Repo(string root, Action<string> log)
         }
         else
         {
+            EnsureTracking(state.Alias, branch);
             Git("switch", "--no-overwrite-ignore", "--track", "-c", branch,
                 "refs/remotes/" + state.Alias + "/" + branch);
         }
