@@ -22,7 +22,7 @@ static class Updater
     {
         // Keep development builds independent of the installed app.
         if (!Distribution) return false;
-        string running = Environment.ProcessPath!;
+        string running = Path.GetFullPath(Environment.ProcessPath!);
         try
         {
             Directory.CreateDirectory(Folder);
