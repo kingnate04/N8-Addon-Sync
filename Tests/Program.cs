@@ -35,18 +35,33 @@ void RemoteEdit(string file, string value)
 RemoteEdit(db,"incoming\0");
 File.WriteAllText(db,"unsaved\0");
 var r=new Repo(Environment.CurrentDirectory,Console.WriteLine);
+try {r.Pull(r.Inspect(),x=>true);throw new Exception("Database conflict was missed");}
+catch(Exception e) when(e.Message.StartsWith("Local edits conflict")){}
+if(File.ReadAllText(db)!="unsaved\0")throw new Exception("Lost local database");
+G("restore resourceDatabase.rdb");
 r.Pull(r.Inspect(),x=>true);
 if(File.ReadAllText(db)!="incoming\0")throw new Exception("db");
+Main("shared-car.txt","new from main");
+RemoteEdit("team-car.txt","new from personal");
 File.WriteAllText("new file.txt","added");
 try {r.SwitchBranch(r.Inspect(),"main");throw new Exception("dirty switch");}
 catch(Exception e)when(e.Message.StartsWith("This branch has different commits")){}
 if(r.Inspect().Branch!="personal")throw new Exception("switched with edits");
-try {r.Pull(r.Inspect(),x=>true);throw new Exception("dirty");}catch(Exception e)when(e.Message.StartsWith("Local edits")){}
+File.WriteAllText("local-car.txt","first version");
+G("add local-car.txt");
+r.Pull(r.Inspect(),x=>true);
+if(r.Inspect().Branch!="personal" || !File.Exists("shared-car.txt") || !File.Exists("team-car.txt") ||
+   File.ReadAllText("local-car.txt")!="first version" || File.ReadAllText("new file.txt")!="added")
+ throw new Exception("Pull did not preserve cars or include both branches");
+File.WriteAllText("local-car.txt","edited after pull");
 r.Push(r.Inspect(),"test & \"quoted\"\nline two");
+G("diff --exit-code origin/personal HEAD -- local-car.txt");
+if(File.ReadAllText("local-car.txt")!="edited after pull")throw new Exception("Stale stash was pushed");
 if(r.Inspect().Files.Length!=0)throw new Exception("dirty");
 Main("new file.txt","incompatible");
-r.Pull(r.Inspect(),x=>true);
-if(File.ReadAllText("new file.txt")!="added")throw new Exception("Pulled main into personal");
+try {r.Pull(r.Inspect(),x=>true);throw new Exception("Expected main conflict");}
+catch(Exception e) when(e.Message.StartsWith("Merge needs")){}
+if(File.ReadAllText("new file.txt")!="added")throw new Exception("Overwrote personal file");
 Edit("conflict.txt","local");
 RemoteEdit("conflict.txt","remote");
 try {r.Pull(r.Inspect(),x=>true);throw new Exception("conflict");}catch(Exception e)when(e.Message.StartsWith("Merge needs")){}
@@ -234,4 +249,15 @@ if(muted.Inspect().Files.Length==0)throw new Exception("Missing staged test chan
 muted.SwitchBranch(muted.Inspect(),"main");
 if(muted.Inspect().Branch!="main" || muted.Inspect().Files.Length!=0)throw new Exception("Failed switch recovery");
 G("rev-parse --verify main@{upstream}");
+G("config user.name N8");
+G("config user.email test@example.invalid");
+Edit("collision.txt","added on main");
+G("push -q origin main");
+G("switch -q hydra");
+var original = muted.Inspect();
+File.WriteAllText("collision.txt","my untracked version");
+try {muted.Pull(muted.Inspect(),x=>true);throw new Exception("Missed untracked collision");}
+catch(Exception e) when(e.Message.StartsWith("Incoming files overlap")){}
+if(muted.Inspect().Head!=original.Head || File.ReadAllText("collision.txt")!="my untracked version")
+ throw new Exception("Lost untracked edits");
 Console.WriteLine("PASS");

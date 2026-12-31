@@ -294,7 +294,7 @@ public partial class SyncWindow : Window
         Branch.ItemsSource=result.branches;
         Branch.SelectedItem=st.Branch;
         Ahead.Text=st.Pending;
-        Hint.Text="Pull and push   •   "+st.Alias+"/"+st.Branch;
+        Hint.Text="Pull   •   "+st.Branch+(st.Branch=="main"?"":" + main")+"     Push   •   "+st.Alias+"/"+st.Branch;
         Count.Text="Changes   ("+st.Files.Length+")";
         Files.Text=st.Files.Length==0?"No uncommitted changes":string.Join("\n",st.Files);
         if (st.Stash is { } stash)

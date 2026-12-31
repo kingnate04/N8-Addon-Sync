@@ -161,7 +161,14 @@ class Repo(string root, Action<string> log)
         Check(state);
         if (state.Stash != null) throw new Exception("A stash is already queued. Push it before stashing again.");
         if (state.Files.Length == 0) throw new Exception("There are no changes to stash.");
-        var label = StashLabel + Guid.NewGuid().ToString("N");
+        SaveLocalFiles(state, StashLabel + Guid.NewGuid().ToString("N"));
+        var after = Inspect();
+        if (after.Stash == null || after.Files.Length != 0)
+            throw new Exception("Check the remaining changes before switching branches.");
+        log("Saved the changes locally. Your next Push will include the stash on the selected branch.");
+    }
+    void SaveLocalFiles(State state, string label)
+    {
         if (state.IgnoreDatabase && Try("check-ignore", "--", Database) == "")
             Git("stash", "push", "--include-untracked", "-m", label, "--", ".", ":(exclude,top,icase)" + Database);
         else
@@ -169,10 +176,6 @@ class Repo(string root, Action<string> log)
             IncludeIgnoredDatabase(state);
             Git("stash", "push", "--include-untracked", "-m", label);
         }
-        var after = Inspect();
-        if (after.Stash == null || after.Files.Length != 0)
-            throw new Exception("Check the remaining changes before switching branches.");
-        log("Saved the changes locally. Your next Push will include the stash on the selected branch.");
     }
     State Check(State expected,bool compareFiles=true)
     {
@@ -322,63 +325,132 @@ class Repo(string root, Action<string> log)
         }
         log("Switched to " + branch + ".");
     }
-    public void Pull(State state,Func<string,bool> confirm)
+    public void Pull(State state, Func<string,bool> confirm)
     {
         Check(state);
-        bool db=state.Files.Length==1 && state.Files[0]==" M resourceDatabase.rdb";
-        if(state.Files.Length>0&&!db) throw new Exception("Local edits found. Push or stash them before pulling. No files were replaced.");
         log("Checking " + state.Alias + "…");
-        string source=state.Alias+"/"+state.Branch;
         FetchBranches(state);
         Check(state);
-        if (Ref("refs/remotes/" + source) == "")
-            throw new Exception("No remote branch named " + state.Branch + ". Push to publish it.");
-        var incoming=Git("rev-parse","refs/remotes/"+source);
-        if(Git("rev-list","--count","HEAD.."+incoming)=="0") { LogPullStatus(state); return; }
-        log("Checking "+source+" for conflicts…");
-        var tree=Try("merge-tree","--write-tree","HEAD",incoming);
-        bool resolve=tree=="";
-        if(resolve)
+        var tips = RemoteTips(state.Alias);
+        var result = state.Head;
+        foreach (var branch in new[] { state.Branch, "main" }.Distinct())
         {
-            string conflicts;
-            try { Git("merge-tree","--write-tree","--name-only","--no-messages","HEAD",incoming); throw new Exception("Retry Pull."); }
-            catch(Exception ex){conflicts=ex.Message;}
-            var lines=conflicts.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
-            if(lines.Length!=2||lines[1]!="resourceDatabase.rdb"||!Regex.IsMatch(lines[0],"^[a-f0-9]{40,64}$"))
-                throw new Exception("Merge needs review. No changes from "+source+" were applied.\n"+conflicts);
-            if(!confirm("Only resourceDatabase.rdb conflicts with "+source+". Use its copy and keep a local backup of your branch?")) return;
+            if (!tips.TryGetValue(branch, out var incoming))
+            {
+                if (branch == state.Branch)
+                    throw new Exception("No remote branch named " + branch + ". Push to publish it.");
+                log("No remote main branch found. Using " + state.Branch + " only.");
+                continue;
+            }
+            if (Git("rev-list", "--count", result + ".." + incoming) == "0") continue;
+            var source = state.Alias + "/" + branch;
+            log("Checking " + source + " for conflicts…");
+            if (Git("rev-list", "--count", incoming + ".." + result) == "0")
+            {
+                result = incoming;
+                continue;
+            }
+            var tree = Try("merge-tree", "--write-tree", result, incoming);
+            if (tree == "")
+            {
+                var conflicts = MergeConflicts(result, incoming);
+                if (conflicts.Length != 1 || conflicts[0] != Database)
+                    throw new Exception("Merge needs review. Your files are unchanged.\n" + string.Join("\n", conflicts));
+                if (!confirm("Only resourceDatabase.rdb conflicts with " + source + ". Use its committed copy?")) return;
+                tree = Git("merge-tree", "--write-tree", "-Xtheirs", result, incoming);
+            }
+            result = Git("commit-tree", tree, "-p", result, "-p", incoming,
+                "-m", $"N8 Merge {source} into {state.Branch}");
+        }
+        if (result == state.Head)
+        {
+            log("Already up to date on " + state.Branch + ".");
+            return;
         }
 
-        if(db&&!confirm("Workbench changed resourceDatabase.rdb. Save that edit in a local Git stash and continue pulling?")) return;
         Check(state);
-        var name="N8-backup/"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..5];
-        Git("branch",name,"HEAD");
-        log("Backup saved as "+name);
-        if(db) {Git("stash","push","-m",name,"--","resourceDatabase.rdb"); log("Saved the local database edit in Git stash.");}
-        var current=Inspect();
-        if(current.Files.Length!=0||current.Branch!=state.Branch) throw new Exception("Working folder changed during Pull. Refresh and try again.");
-        log("Merging "+source+" into "+state.Branch+"…");
-        try { Git("merge","--no-edit","--no-overwrite-ignore","-m","N8 Merge "+source+" into "+state.Branch,incoming); }
+        var backup = "N8-backup/" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..5];
+        Git("branch", backup, state.Head);
+        string? saved = null;
+        if (state.Files.Length != 0)
+        {
+            log("Temporarily saving local changes…");
+            var previous = Ref("refs/stash");
+            SaveLocalFiles(state, "N8 Pull " + backup);
+            saved = Ref("refs/stash");
+            if (saved == "" || saved == previous) throw new Exception("Git could not save your edits. Pull stopped.");
+        }
+        try
+        {
+            var current = Inspect();
+            if (current.Head != state.Head || current.Branch != state.Branch || current.Files.Length != 0)
+                throw new Exception("The working folder changed during Pull.");
+            if (saved != null) CheckLocalChanges(result, saved);
+            Git("merge", "--ff-only", "--no-overwrite-ignore", result);
+        }
         catch
         {
-            if(Ref("MERGE_HEAD")=="") throw;
-            try {
-                if(!resolve||Git("diff","--name-only","--diff-filter=U")!="resourceDatabase.rdb") throw;
-                Git("restore","--source="+incoming,"--staged","--worktree","--","resourceDatabase.rdb");
-                Git("commit","--no-edit");
-            } catch {Git("merge","--abort"); throw;}
+            if (saved != null && Ref("HEAD") == state.Head && Git("symbolic-ref", "--short", "HEAD") == state.Branch)
+                RestorePullFiles(saved, true);
+            throw;
         }
-
-        LogPullStatus(state);
+        if (saved != null)
+        {
+            RestorePullFiles(saved, false);
+            log("Local edits restored. Keep editing them and Push when ready.");
+        }
+        log("Pull complete on " + state.Branch + ". Backup: " + backup);
     }
-    void LogPullStatus(State state)
+
+    string[] MergeConflicts(string first, string second)
     {
-        log(state.Branch + " is up to date with " + state.Alias + "/" + state.Branch + ".");
-        var main = Ref("refs/remotes/" + state.Alias + "/main");
-        if (state.Branch == "main" || main == "") return;
-        var missing = Git("rev-list", "--count", "HEAD.." + main);
-        if (missing != "0")
-            log($"main has {missing} additional {(missing == "1" ? "commit" : "commits")}. Switch to main and pull to see those changes.");
+        try { Git("merge-tree", "--write-tree", "--name-only", "--no-messages", first, second); }
+        catch (Exception ex)
+        {
+            var lines = ex.Message.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length > 1 && Regex.IsMatch(lines[0], "^[a-f0-9]{40,64}$")) return lines[1..];
+            throw;
+        }
+        throw new Exception("The merge result changed. Try Pull again.");
+    }
+
+    void CheckLocalChanges(string result, string saved)
+    {
+        if (Try("merge-tree", "--write-tree", result, saved) == "")
+            throw new Exception("Local edits conflict with incoming changes. Pull stopped.\n" +
+                string.Join("\n", MergeConflicts(result, saved)));
+        var untracked = Ref(saved + "^3");
+        if (untracked == "") return;
+        string[] Paths(string commit) => Git("ls-tree", "-r", "--name-only", "-z", commit)
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var incoming = new HashSet<string>(Paths(result), StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in incoming)
+            for (var index = path.LastIndexOf('/'); index > 0; index = path.LastIndexOf('/', index - 1))
+                if (!directories.Add(path[..index])) break;
+        foreach (var file in Paths(untracked))
+        {
+            bool collision = incoming.Contains(file) || directories.Contains(file);
+            for (var index = file.LastIndexOf('/'); !collision && index > 0; index = file.LastIndexOf('/', index - 1))
+                collision = incoming.Contains(file[..index]);
+            if (collision)
+                throw new Exception("Incoming files overlap your local work. Pull stopped.\n" + file);
+        }
+    }
+
+    void RestorePullFiles(string saved, bool original)
+    {
+        try
+        {
+            if (original) Git("stash", "apply", "--index", saved);
+            else Git("stash", "apply", saved);
+            // The live files now hold the edits. Never queue a stale copy for a future push.
+            if (Ref("refs/stash") == saved) Git("stash", "drop", "stash@{0}");
+        }
+        catch (Exception ex)
+        {
+            throw new Exception("Git kept the local backup " + saved + ". Review the working folder before pushing.\n" + ex.Message);
+        }
     }
     public void MergeAll(State state, string destination, Func<string,bool> confirm)
     {

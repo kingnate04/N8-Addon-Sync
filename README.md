@@ -18,7 +18,9 @@ Select **Download Mod**, paste a GitHub repository link and click **Find branche
 
 While the app is open it checks the selected repository every minute. New branches and changed remote commits appear in the activity log and a Windows notification. Changes between checks can be grouped together. The app refreshes the branch menu without pulling or merging. Turn off notifications and automatic checks for the selected clone in Settings.
 
-Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching. Pull and Push use only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
+Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching between different commits.
+
+**Pull** updates the current branch from its remote counterpart and remote main when available. It temporarily saves uncommitted work, including untracked files, then restores it for further editing. If changes conflict, review the files listed in the activity log. **Push** uses the latest working files and publishes only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
 ## Publishing
 
