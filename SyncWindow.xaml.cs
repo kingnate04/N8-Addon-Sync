@@ -52,12 +52,31 @@ public partial class SyncWindow : Window
         busy=value;
         UpdateButton.IsEnabled=!value;
         SettingsButton.IsEnabled=!value&&state!=null;
+        CheckBranchesButton.IsEnabled=!value&&state!=null;
         Picker.IsEnabled=Notes.IsEnabled=!value;
         CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
         StashButton.IsEnabled = !value && state != null && state.Files.Length > 0 && state.Stash == null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
+    }
+    async void CheckBranches(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state == null) return;
+        var selected = repo;
+        var snapshot = state;
+        SetBusy(true);
+        try
+        {
+            Log("Checking all branches on " + snapshot.Alias + "…");
+            var rows = await Task.Run(() => selected.CheckBranches(snapshot));
+            await Read(selected);
+            var dialog = new BranchReportWindow(snapshot, rows, Destination.Text) { Owner = this };
+            Log(dialog.Summary);
+            dialog.ShowDialog();
+        }
+        catch (Exception ex) { Log("Branch check failed. " + ex.Message); }
+        finally { SetBusy(false); }
     }
     async void Settings(object sender, RoutedEventArgs args)
     {

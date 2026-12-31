@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Collections.Generic;
 
 record QueuedStash(string Reference, string Hash, string[] Files);
+record BranchReport(string Name, string Commit, int Missing, int? OutsideMain, bool Updated);
 record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
 {
     public QueuedStash? Stash { get; init; }
@@ -164,6 +165,32 @@ class Repo(string root, Action<string> log)
            now.IgnoreDatabase != expected.IgnoreDatabase || now.Stash?.Hash != expected.Stash?.Hash || (compareFiles&&!now.Files.SequenceEqual(expected.Files)))
             throw new Exception("The branch or files changed. Review the updated list and try again.");
         return now;
+    }
+    public BranchReport[] CheckBranches(State state)
+    {
+        Check(state);
+        string prefix = "refs/remotes/" + state.Alias + "/";
+        Dictionary<string,string> Tips() => Git("for-each-ref", "--format=%(refname)%09%(objectname)", prefix)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t'))
+            .Where(parts => parts[0] != prefix + "HEAD")
+            .ToDictionary(parts => parts[0][prefix.Length..], parts => parts[1]);
+        var before = Tips();
+        Git("fetch", "--prune", "--no-tags", state.Alias, "+refs/heads/*:" + prefix + "*");
+        var remote = Tips();
+        if (remote.Count == 0) throw new Exception("The remote has no branches.");
+        remote.TryGetValue("main", out var main);
+        int Missing(string basis, string tip) => basis == tip ? 0 :
+            int.Parse(Git("rev-list", "--count", basis + ".." + tip));
+        var reports = remote.Select(pair =>
+        {
+            int missing = Missing(state.Head, pair.Value);
+            int? outside = main == null ? null : main == state.Head ? missing : Missing(main, pair.Value);
+            bool updated = !before.TryGetValue(pair.Key, out var previous) || previous != pair.Value;
+            return new BranchReport(pair.Key, pair.Value, missing, outside, updated);
+        }).OrderByDescending(row => row.Name == state.Branch).ThenBy(row => row.Name, StringComparer.Ordinal).ToArray();
+        Check(state);
+        return reports;
     }
     public string[] Branches(State state, bool refresh)
     {

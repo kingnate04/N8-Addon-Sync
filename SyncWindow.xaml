@@ -29,7 +29,10 @@
 <ComboBox x:Name="Folders" DisplayMemberPath="Name" SelectionChanged="SelectRepo" Padding="10,8" VerticalContentAlignment="Center"/>
 </DockPanel>
 <TextBlock x:Name="FolderPath" FontSize="12" Foreground="#536781" TextTrimming="CharacterEllipsis" Margin="0,5,0,12"/>
-<TextBlock Name="Destination" Foreground="#203B62" FontWeight="SemiBold" Margin="0,0,0,7" TextTrimming="CharacterEllipsis"/>
+<DockPanel Margin="0,0,0,7">
+<Button x:Name="CheckBranchesButton" DockPanel.Dock="Right" Content="Check branches" Click="CheckBranches" Padding="10,5" FontSize="13" Margin="10,0,0,0"/>
+<TextBlock Name="Destination" Foreground="#203B62" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+</DockPanel>
 <Border Background="#E1EFEE" CornerRadius="7" Padding="12,10"><DockPanel>
 <TextBlock x:Name="Ahead" DockPanel.Dock="Right" Foreground="#236059" FontSize="13" VerticalAlignment="Center"/>
 <Button x:Name="CreateButton" DockPanel.Dock="Right" Content="Create branch" Click="CreateBranch" Padding="10,5" Margin="0,0,12,0" Background="#203B62" Foreground="White" FontSize="13"/>

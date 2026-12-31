@@ -169,4 +169,13 @@ File.WriteAllText("asset.txt","second edit");
 mod.Push(mod.Inspect(),"Only asset changes");
 if(File.ReadAllText(db)!="local change")throw new Exception("Database overwritten");
 G("diff --exit-code HEAD^ HEAD -- resourceDatabase.rdb");
+var local = mod.Inspect();
+var changes = queued.CheckBranches(queued.Inspect());
+var report = changes.Single(branch=>branch.Name=="props/doors");
+if(!report.Updated || report.Missing!=4 || report.OutsideMain<=0 || report.Commit!=local.Head)
+ throw new Exception("Incorrect remote branch report");
+if(changes.Single(branch=>branch.Name=="main").OutsideMain!=0)throw new Exception("Main comparison");
+if(queued.CheckBranches(queued.Inspect()).Any(branch=>branch.Updated))throw new Exception("Stale update indicator");
+if(queued.Inspect().Stash==null || File.ReadAllText(Path.Combine(clone,"ordinary.txt"))!="conflicting edit")
+ throw new Exception("Branch check changed the checkout");
 Console.WriteLine("PASS");

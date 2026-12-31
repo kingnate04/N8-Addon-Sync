@@ -1,0 +1,24 @@
+<Window x:Class="BranchReportWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Check branches" Width="690" Height="465" MinWidth="565" MinHeight="360" WindowStartupLocation="CenterOwner"
+        Background="#F3F6FA" Foreground="#152842" FontFamily="Segoe UI" FontSize="14" ShowInTaskbar="False">
+    <DockPanel Margin="22">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock x:Name="Project" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Status" FontSize="17" FontWeight="SemiBold" Margin="0,8,0,6" TextWrapping="Wrap"/>
+            <TextBlock x:Name="MergeStatus" TextWrapping="Wrap" Margin="0,0,0,14"/>
+        </StackPanel>
+        <Button DockPanel.Dock="Bottom" HorizontalAlignment="Right" Content="Close" IsCancel="True" Padding="22,8" Margin="0,14,0,0"/>
+        <TextBlock DockPanel.Dock="Bottom" Margin="0,10,0,0" Foreground="#536781" TextWrapping="Wrap"
+                   Text="Counts compare committed changes. Updated means the remote tip changed since your last fetch. Checking leaves the working folder alone."/>
+        <DataGrid x:Name="Results" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserReorderColumns="False"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowHeight="34" Background="White" BorderBrush="#CBD6E4">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Remote branch" Binding="{Binding Name}" Width="*" MinWidth="160"/>
+                <DataGridTextColumn Header="Latest commit" Binding="{Binding ShortHash}" Width="110"/>
+                <DataGridTextColumn Header="Missing locally" Binding="{Binding Missing}" Width="115"/>
+                <DataGridTextColumn Header="Outside main" Binding="{Binding OutsideMain, TargetNullValue=—}" Width="105"/>
+                <DataGridTextColumn Header="Since fetch" Binding="{Binding Change}" Width="95"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

@@ -14,6 +14,8 @@ Select **Download Mod**, paste a GitHub repository link and click **Find branche
 
 **Settings** saves the database preference in the selected clone's local Git config. By default the app follows the repository's ignore rule. Checking Ignore resourceDatabase.rdb excludes it from new N8 stashes and commits. Unchecking permits an explicit add even when the file matches .gitignore. Existing remote commits and tracked files still follow Git's normal pull rules.
 
+**Check branches** fetches every remote branch. Missing locally counts commits on that branch absent from your current checkout. Outside main counts commits absent from remote main. Updated flags a new or changed branch tip since the last fetch. Fetching leaves your files, branch and stash alone.
+
 Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching. Pull and Push use only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
 ## Publishing
