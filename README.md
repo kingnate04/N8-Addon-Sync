@@ -12,6 +12,8 @@ Select **Download Mod**, paste a GitHub repository link and click **Find branche
 
 **Stash** saves tracked and untracked edits locally, including resourceDatabase.rdb if listed. Switch branches, review the queued files and enter a description. The next Push restores them on the selected branch and commits them with any other local changes. Only one N8 stash is queued per repository. Other Git stashes stay separate.
 
+**Delete stash** permanently removes the queued edits after confirmation. It leaves working files, unrelated Git stashes and Pull recovery copies in place.
+
 **Settings** saves the database preference in the selected clone's local Git config. By default the app follows the repository's ignore rule. Checking Ignore resourceDatabase.rdb excludes it from new N8 stashes and commits. Unchecking permits an explicit add even when the file matches .gitignore. Existing remote commits and tracked files still follow Git's normal pull rules.
 
 **Check branches** fetches every remote branch. Missing locally counts commits on that branch absent from your current checkout. Outside main counts commits absent from remote main. Updated flags a new or changed branch tip since the last fetch. Fetching leaves your files, branch and stash alone.

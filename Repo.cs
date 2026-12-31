@@ -185,6 +185,16 @@ class Repo(string root, Action<string> log)
             throw new Exception("Check the remaining changes before switching branches.");
         log("Saved the changes locally. Your next Push will include the stash on the selected branch.");
     }
+    public void DeleteStash(State state)
+    {
+        var current = Check(state);
+        var queued = current.Stash ?? throw new Exception("No N8 stash is queued for the next push.");
+        // Another Git client may have added its own stash since the dialog opened.
+        if (Ref(queued.Reference) != queued.Hash)
+            throw new Exception("The stash list changed. Refresh before deleting.");
+        Git("stash", "drop", queued.Reference);
+        log($"Deleted the queued stash ({queued.Files.Length} {(queued.Files.Length == 1 ? "file" : "files")}).");
+    }
     void SaveLocalFiles(State state, string label)
     {
         if (state.IgnoreDatabase && Try("check-ignore", "--", Database) == "")

@@ -43,6 +43,7 @@
 <DockPanel Grid.Row="1" Margin="0,14,0,0">
 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
 <Button x:Name="StashButton" DockPanel.Dock="Right" Content="Stash" Click="Stash" Padding="14,5" ToolTip="Save edits locally and include them in the next push on the selected branch."/>
+<Button x:Name="DeleteStashButton" DockPanel.Dock="Right" Content="Delete stash" Click="DeleteStash" Padding="12,5" Margin="0,0,8,0" Background="#FBE5E7" Foreground="#932438" IsEnabled="False" ToolTip="Delete the N8 stash queued for the next push."/>
 <TextBlock x:Name="Count" FontWeight="SemiBold" VerticalAlignment="Center" Text="Changes"/>
 </DockPanel>
 <TextBox x:Name="Files" IsReadOnly="True" FontFamily="Consolas" FontSize="13" HorizontalScrollBarVisibility="Auto"/>

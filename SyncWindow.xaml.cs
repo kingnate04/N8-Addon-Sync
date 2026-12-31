@@ -62,6 +62,7 @@ public partial class SyncWindow : Window
         Picker.IsEnabled=Notes.IsEnabled=!value;
         CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
         StashButton.IsEnabled = !value && state != null && state.Files.Length > 0 && state.Stash == null;
+        DeleteStashButton.IsEnabled = !value && state?.Stash != null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
@@ -209,6 +210,24 @@ public partial class SyncWindow : Window
             using var output=File.Create("N8-preview.png");encoder.Save(output);
             Close();
 #endif
+        }
+    }
+    async void DeleteStash(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state?.Stash is not { } stash) return;
+        var selected = repo;
+        var previous = state;
+        var files = string.Join("\n", stash.Files.Take(6));
+        if (stash.Files.Length > 6) files += $"\n… and {stash.Files.Length - 6} more";
+        if (!Confirm($"Delete the queued stash for {Path.GetFileName(selected.Dir)}?\n\n{files}\n\nThis permanently removes the saved edits from the next push. Your current working files stay in place.")) return;
+        SetBusy(true);
+        try { await Task.Run(() => selected.DeleteStash(previous)); }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
         }
     }
     async void Stash(object sender, RoutedEventArgs args)

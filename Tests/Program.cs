@@ -165,6 +165,19 @@ File.WriteAllText("ordinary.txt","conflicting edit");
 try {queued.Push(queued.Inspect(),"blocked");throw new Exception("Overlapping edits accepted");}
 catch(Exception e) when(e.Message.StartsWith("A file has both")){}
 if(queued.Inspect().Stash==null || File.ReadAllText("ordinary.txt")!="conflicting edit")throw new Exception("Lost edits");
+var pendingDelete = queued.Inspect();
+File.WriteAllText("separate.txt","unrelated Git stash");
+G("stash push -qu -m separate -- separate.txt");
+queued.DeleteStash(pendingDelete);
+if(queued.Inspect().Stash!=null || File.ReadAllText("ordinary.txt")!="conflicting edit")
+ throw new Exception("Stash deletion changed working files");
+G("stash pop -q");
+if(File.ReadAllText("separate.txt")!="unrelated Git stash")throw new Exception("Unrelated stash deleted");
+queued.Stash(queued.Inspect());
+try {queued.DeleteStash(pendingDelete);throw new Exception("Stale stash deletion");}
+catch(Exception e) when(e.Message.StartsWith("The branch or files changed")){}
+if(queued.Inspect().Stash==null)throw new Exception("Replacement stash lost");
+File.WriteAllText("ordinary.txt","conflicting edit");
 var settingsFolder = Path.Combine(root,"settings");
 var settings = new Repo(settingsFolder,Console.WriteLine);
 Directory.SetCurrentDirectory(settings.CloneAddon(remote,"props/doors"));
