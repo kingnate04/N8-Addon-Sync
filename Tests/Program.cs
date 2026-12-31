@@ -100,6 +100,8 @@ try {addons.CloneAddon(remote,"main");throw new Exception("Duplicate download");
 catch(Exception e) when(e.Message.StartsWith("That folder already exists")){}
 var copy = new Repo(clone, Console.WriteLine);
 Directory.SetCurrentDirectory(clone);
+G("config user.name N8");
+G("config user.email test@example.invalid");
 G("rm -q --cached resourceDatabase.rdb");
 G("commit -qm untrack-database");
 var baseCommit = copy.Inspect().Head;
