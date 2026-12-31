@@ -633,6 +633,21 @@ class Repo(string root, Action<string> log)
         if (state.Files.Contains("?? " + Database) && Try("check-ignore", "--", Database) != "")
             Git("add", "-f", "--", Database);
     }
+    public bool NeedsIdentity() =>
+        Try("-c", "user.useConfigOnly=true", "var", "GIT_AUTHOR_IDENT") == "" ||
+        Try("-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT") == "";
+
+    public void SaveIdentity(string name, string email)
+    {
+        name = name.Trim();
+        email = email.Trim();
+        if (name.Length == 0 || Regex.IsMatch(name, @"[<>\p{Cc}]") ||
+            !Regex.IsMatch(email, @"^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$"))
+            throw new Exception("Enter your name and a valid GitHub email address.");
+        Git("config", "--local", "user.name", name);
+        Git("config", "--local", "user.email", email);
+        if (NeedsIdentity()) throw new Exception("Git could not use this identity. Check your Git configuration.");
+    }
     public void Push(State state,string message)
     {
         var current = Check(state);

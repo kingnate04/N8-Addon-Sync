@@ -375,6 +375,15 @@ public partial class SyncWindow : Window
             if(push){
                 if((st.Files.Length>0 || st.Stash!=null)&&msg==""){Log("Write your changes in the description box first.");return;}
                 if(st.Stash?.Hash!=previous.Stash?.Hash || !st.Files.SequenceEqual(previous.Files)){Log("File list updated. Review the changes and click Push again.");return;}
+                if ((st.Files.Length > 0 || st.Stash != null) && await Task.Run(r.NeedsIdentity))
+                {
+                    var identity = new IdentityWindow(Path.GetFileName(r.Dir)) { Owner = this };
+                    if (identity.ShowDialog() != true) return;
+                    var name = identity.AuthorName;
+                    var email = identity.AuthorEmail;
+                    await Task.Run(() => r.SaveIdentity(name, email));
+                    Log("Saved your Git author details for this repository.");
+                }
                 string remote=Destination.Text;
                 var action = st.Stash == null
                     ? (st.Files.Length==0?"Push existing commits":$"Commit all {st.Files.Length} listed changes and push local commits")

@@ -16,7 +16,9 @@ void Edit(string file,string s){
 G("init -q --bare -b main remote.git");
 G("clone -q remote.git addon");
 Directory.SetCurrentDirectory("addon");
-G("config user.name N8");G("config user.email test@example.invalid");
+var first = new Repo(Environment.CurrentDirectory, Console.WriteLine);
+first.SaveIdentity("N8", "test@example.invalid");
+if(first.NeedsIdentity())throw new Exception("Git identity unavailable");
 string db="resourceDatabase.rdb";
 Edit(db,"zero\0");G("push -q origin main");G("switch -qc personal");
 Edit(db,"local\0");G("push -q origin personal");
