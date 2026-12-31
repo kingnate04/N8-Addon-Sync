@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>WinExe</OutputType>
+<TargetFramework>net8.0-windows</TargetFramework>
+<UseWPF>true</UseWPF>
+<UseWindowsForms>true</UseWindowsForms>
+<Nullable>enable</Nullable>
+<AssemblyName>N8 Addon Sync</AssemblyName>
+<ApplicationIcon>N8.ico</ApplicationIcon>
+<NuGetAudit>false</NuGetAudit>
+<DefineConstants Condition="'$(PublishSingleFile)' == 'true'">$(DefineConstants);N8_DISTRIBUTION</DefineConstants>
+</PropertyGroup>
+<ItemGroup><Compile Remove="Tests/**/*.cs"/></ItemGroup>
+</Project>

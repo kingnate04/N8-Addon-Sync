@@ -1,0 +1,49 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Test Git operations
+        run: dotnet run --project Tests -c Release
+      - name: Package Windows x64
+        run: |
+          dotnet publish N8.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:Version=1.0.${{ github.run_number }} -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Rename-Item 'publish/N8 Addon Sync.exe' 'N8-Addon-Sync.exe'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: publish/N8-Addon-Sync.exe
+          compression-level: 0
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows
+      - name: Publish verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "v1.0.$GITHUB_RUN_NUMBER" N8-Addon-Sync.exe --target "$GITHUB_SHA" --generate-notes --latest

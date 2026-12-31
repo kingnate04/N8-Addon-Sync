@@ -1,0 +1,9 @@
+bin/
+obj/
+publish/
+*.zip
+*.pdb
+*.user
+.vs/
+N8-preview.png
+HYDRA - Start here.txt

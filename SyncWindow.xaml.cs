@@ -1,0 +1,153 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Collections.Generic;
+
+public partial class SyncWindow : Window
+{
+    readonly string addons=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"My Games","ArmaReforgerWorkbench","addons");
+    readonly string config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"N8AddonSync","last.txt");
+    string Saved=>Path.Combine(Path.GetDirectoryName(config)!,"repositories.txt");
+    readonly Dictionary<string,string> drafts=new(StringComparer.OrdinalIgnoreCase);
+    Repo? repo;
+    State? state;
+    bool busy;
+    [STAThread] public static void Main(string[] args)
+    {
+        if (Updater.Start(args)) return;
+        new Application().Run(new SyncWindow());
+    }
+    public SyncWindow() {
+        InitializeComponent();
+        VersionLabel.Text = "v" + Updater.Current;
+        Closing+=(s,e)=>{if(busy){e.Cancel=true;Log("Wait for Git to finish before closing.");}};
+        Loaded+=(s,e)=>{
+            string last=addons;
+            try {if(File.Exists(config)) last=File.ReadAllText(config);}catch{}
+            Populate(last);
+        };
+    }
+    void Log(string text) {
+        if(!Dispatcher.CheckAccess()){Dispatcher.Invoke(()=>Log(text));return;}
+        Activity.AppendText(DateTime.Now.ToString("HH:mm")+"   "+text+"\n");Activity.ScrollToEnd();
+    }
+    void Populate(string path) {
+        var dirs=new List<string>();
+        try {
+            if(File.Exists(Saved)) dirs.AddRange(File.ReadAllLines(Saved).Where(Directory.Exists));
+            var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach(var loc in new[]{addons,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"GitHub"),Path.Combine(home,"source","repos"),Path.Combine(home,"GitHub")})
+            if(Directory.Exists(loc)) dirs.AddRange(Directory.GetDirectories(loc).Where(p=>Path.Exists(Path.Combine(p,".git")) && new Repo(p,Log).IsRoot()));}
+        catch(Exception e){Log(e.Message);}
+        if(Directory.Exists(path)&&Path.Exists(Path.Combine(path,".git")))dirs.Add(path);
+        var items=dirs.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p=>p).Select(p=>new DirectoryInfo(p)).ToList();
+        Folders.ItemsSource=items;
+        if(items.Count==0){Log("Browse to a local Git repository to begin.");SetBusy(false);return;}
+        Folders.SelectedItem=items.Find(p=>p.FullName.Equals(path,StringComparison.OrdinalIgnoreCase))??items[0];
+    }
+    void SetBusy(bool value){
+        busy=value;
+        Picker.IsEnabled=Notes.IsEnabled=!value;
+        Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
+        Progress.IsIndeterminate=value;
+        PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
+    }
+    void Browse(object sender,RoutedEventArgs args) {
+        using var dlg=new System.Windows.Forms.FolderBrowserDialog {InitialDirectory=addons,ShowNewFolderButton=false,Description="Choose a local Git repository"};
+        if(dlg.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
+        if(!Path.Exists(Path.Combine(dlg.SelectedPath,".git"))){Log("That folder isn't a Git repo. Choose the folder containing .git.");return;}
+        Populate(dlg.SelectedPath);
+    }
+    void Refresh(object s,RoutedEventArgs e)=>Populate(repo?.Dir??"");
+    async void SelectRepo(object s,SelectionChangedEventArgs e){
+        if(Folders.SelectedItem is not DirectoryInfo folder||busy)return;
+        if(repo!=null) drafts[repo.Dir]=Notes.Text;
+        repo=new Repo(folder.FullName,Log);
+        FolderPath.Text=folder.FullName;FolderPath.ToolTip=folder.FullName;
+        Notes.Text=drafts.GetValueOrDefault(folder.FullName,"");
+        Activity.Clear();Log("Checking "+folder.Name+"…");
+        SetBusy(true);
+        try{
+            await Read(repo);
+            try{Directory.CreateDirectory(Path.GetDirectoryName(config)!);File.WriteAllText(config,repo.Dir);
+                if(!File.Exists(Saved)||!File.ReadAllLines(Saved).Contains(repo.Dir,StringComparer.OrdinalIgnoreCase))
+                    File.AppendAllLines(Saved,new[]{repo.Dir});}catch(Exception ex){Log(ex.Message);}
+            Log("Ready. Pull for updates or describe your changes and push.");
+        }catch(Exception ex){Log(ex.Message);}
+        finally{
+            SetBusy(false);
+#if SMOKE
+            UpdateLayout();
+            var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap((int)ActualWidth,(int)ActualHeight,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(this);
+            var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var output=File.Create("N8-preview.png");encoder.Save(output);
+            Close();
+#endif
+        }
+    }
+    async Task Read(Repo r){
+        state=null;
+        Branch.Text="Checking branch…";Destination.Text=Ahead.Text=Files.Text=Hint.Text="";Count.Text="Changes";
+        try{state=await Task.Run(r.Inspect);}
+        catch{Branch.Text="Repository unavailable";throw;}
+        var st=state;
+        var label=System.Text.RegularExpressions.Regex.Replace(st.Remote,@"^(?:https?://(?:[^/]+@)?|ssh://(?:[^/]+@)?|git@)","").Replace("github.com:","github.com/").Split('?','#')[0];
+        if(label.EndsWith(".git"))label=label[..^4];
+        Destination.Text=label;Destination.ToolTip=label;
+        Branch.Text="Branch   /   "+st.Branch; Ahead.Text=st.Pending;
+        Hint.Text="Pull from "+st.Target+"   •   Push to "+st.Alias+"/"+st.Branch;
+        Count.Text="Changes   ("+st.Files.Length+")";
+        Files.Text=st.Files.Length==0?"No uncommitted changes":string.Join("\n",st.Files);
+        Files.ScrollToHome();
+    }
+    bool Confirm(string text)=>Dispatcher.Invoke(()=>MessageBox.Show(this,text,"N8 Addon Sync",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
+    async void Pull(object s,RoutedEventArgs e)=>await Execute(false);
+    async void Push(object s,RoutedEventArgs e)=>await Execute(true);
+    async void MergeAll(object sender, RoutedEventArgs args)
+    {
+        if (repo == null || state == null || busy) return;
+        var selected = repo;
+        var snapshot = state;
+        var destination = Destination.Text;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => selected.MergeAll(snapshot, destination, Confirm));
+        }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
+        }
+    }
+    async Task Execute(bool push){
+        if(repo==null||state==null||busy)return;
+        var r=repo;var previous=state;var msg=Notes.Text.Trim();
+        SetBusy(true);
+        try{
+            await Read(r);
+            var st=state!;
+            if(st.Branch!=previous.Branch||st.Remote!=previous.Remote){Log("Destination changed. Review it before continuing.");return;}
+            if(push){
+                if(st.Files.Length>0&&msg==""){Log("Write your changes in the description box first.");return;}
+                if(!st.Files.SequenceEqual(previous.Files)){Log("File list updated. Review the changes and click Push again.");return;}
+                string remote=Destination.Text;
+                if(!Confirm((st.Files.Length==0?"Push existing commits":$"Commit all {st.Files.Length} listed changes and push local commits")+" to\n"+remote+"\n\nBranch: "+st.Branch+"\n\n"+(st.Target==st.Alias+"/"+st.Branch?"This updates the default branch directly. ":"")+"Continue?"))return;
+                await Task.Run(()=>r.Push(st,msg));
+                Notes.Clear();
+            }else await Task.Run(()=>r.Pull(st,Confirm));
+        }catch(Exception ex){Log("Stopped. "+ex.Message);}
+        finally{
+            try{await Read(r);}catch(Exception ex){Log(ex.Message);}
+            SetBusy(false);
+        }
+    }
+}
+
