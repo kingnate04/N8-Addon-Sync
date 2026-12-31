@@ -64,60 +64,88 @@ class Repo(string root, Action<string> log)
             throw new Exception("The branch or files changed. Review the updated list and try again.");
         return now;
     }
+    public string[] Branches(State state, bool refresh)
+    {
+        if (refresh)
+        {
+            try { Git("fetch", "--no-tags", "--prune", state.Alias); }
+            catch (Exception ex) { log("Using cached branches. " + ex.Message); }
+        }
+        string prefix = "refs/remotes/" + state.Alias + "/";
+        const string local = "refs/heads/";
+        return Git("for-each-ref", "--format=%(refname)", local, prefix)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(name => name != prefix + "HEAD" && !name.StartsWith(local + "N8-backup/"))
+            .Select(name => name.StartsWith(local) ? name[local.Length..] : name[prefix.Length..])
+            .Append(state.Branch).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToArray();
+    }
+    public void SwitchBranch(State state, string branch)
+    {
+        Check(state);
+        if (state.Files.Length != 0)
+            throw new Exception("Save and push or stash your edits before switching branches.");
+        if (!Branches(state, false).Contains(branch) || branch.StartsWith('-'))
+            throw new Exception("Branch unavailable. Refresh the branch list.");
+        if (Ref("refs/heads/" + branch) != "")
+        {
+            var remote = Try("config", "--get", "branch." + branch + ".remote");
+            if (remote != "" && remote != state.Alias)
+                throw new Exception("This local branch tracks a different remote. Check its Git settings.");
+            Git("switch", "--no-guess", "--no-overwrite-ignore", "--", branch);
+        }
+        else
+        {
+            Git("switch", "--no-overwrite-ignore", "--track", "-c", branch,
+                "refs/remotes/" + state.Alias + "/" + branch);
+        }
+        log("Switched to " + branch + ".");
+    }
     public void Pull(State state,Func<string,bool> confirm)
     {
         Check(state);
         bool db=state.Files.Length==1 && state.Files[0]==" M resourceDatabase.rdb";
         if(state.Files.Length>0&&!db) throw new Exception("Local edits found. Push or stash them before pulling. No files were replaced.");
         log("Fetching "+state.Alias+"…");
-        Git("fetch",state.Alias);
+        string source=state.Alias+"/"+state.Branch;
+        Git("fetch", "--no-tags", state.Alias, "refs/heads/" + state.Branch + ":refs/remotes/" + source);
         Check(state);
-        string own=state.Alias+"/"+state.Branch;
-        var sources=new[]{own,state.Target}.Distinct().Where(x=>Ref("refs/remotes/"+x)!="").ToArray();
-        if(!sources.Contains(state.Target)) throw new Exception("Can't find "+state.Target+". Check the remote branch.");
-        bool updated=false;
-        foreach(var source in sources)
+        var incoming=Git("rev-parse","refs/remotes/"+source);
+        if(Git("rev-list","--count","HEAD.."+incoming)=="0") { log("Already up to date."); return; }
+        log("Checking "+source+" for conflicts…");
+        var tree=Try("merge-tree","--write-tree","HEAD",incoming);
+        bool resolve=tree=="";
+        if(resolve)
         {
-            var incoming=Git("rev-parse","refs/remotes/"+source);
-            if(Git("rev-list","--count","HEAD.."+incoming)=="0") continue;
-            log("Checking "+source+" for conflicts…");
-            var tree=Try("merge-tree","--write-tree","HEAD",incoming);
-            bool resolve=tree=="";
-            if(resolve)
-            {
-                string conflicts;
-                try { Git("merge-tree","--write-tree","--name-only","--no-messages","HEAD",incoming); throw new Exception("Retry Pull."); }
-                catch(Exception ex){conflicts=ex.Message;}
-                var lines=conflicts.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
-                if(lines.Length!=2||lines[1]!="resourceDatabase.rdb"||!Regex.IsMatch(lines[0],"^[a-f0-9]{40,64}$"))
-                    throw new Exception("Merge needs review. No changes from "+source+" were applied.\n"+conflicts);
-                if(!confirm("Only resourceDatabase.rdb conflicts with "+source+". Use its copy and keep a local backup of your branch?")) return;
-            }
-            if(!updated)
-            {
-                if(db&&!confirm("Workbench changed resourceDatabase.rdb. Save that edit in a local Git stash and continue pulling?")) return;
-                Check(state);
-                var name="N8-backup/"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..5];
-                Git("branch",name,"HEAD");
-                log("Backup saved as "+name);
-                if(db) {Git("stash","push","-m",name,"--","resourceDatabase.rdb"); log("Saved the local database edit in Git stash.");}
-            }
-            var current=Inspect();
-            if(current.Files.Length!=0||current.Branch!=state.Branch) throw new Exception("Working folder changed during Pull. Refresh and try again.");
-            log("Merging "+source+" into "+state.Branch+"…");
-            try { Git("merge","--no-edit","--no-overwrite-ignore","-m","N8 Merge "+source+" into "+state.Branch,incoming); }
-            catch
-            {
-                if(Ref("MERGE_HEAD")=="") throw;
-                try {
-                    if(!resolve||Git("diff","--name-only","--diff-filter=U")!="resourceDatabase.rdb") throw;
-                    Git("restore","--source="+incoming,"--staged","--worktree","--","resourceDatabase.rdb");
-                    Git("commit","--no-edit");
-                } catch {Git("merge","--abort"); throw;}
-            }
-            updated=true;
+            string conflicts;
+            try { Git("merge-tree","--write-tree","--name-only","--no-messages","HEAD",incoming); throw new Exception("Retry Pull."); }
+            catch(Exception ex){conflicts=ex.Message;}
+            var lines=conflicts.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+            if(lines.Length!=2||lines[1]!="resourceDatabase.rdb"||!Regex.IsMatch(lines[0],"^[a-f0-9]{40,64}$"))
+                throw new Exception("Merge needs review. No changes from "+source+" were applied.\n"+conflicts);
+            if(!confirm("Only resourceDatabase.rdb conflicts with "+source+". Use its copy and keep a local backup of your branch?")) return;
         }
-        log(updated?"Pull complete. Your local branch is up to date.":"Already up to date.");
+
+        if(db&&!confirm("Workbench changed resourceDatabase.rdb. Save that edit in a local Git stash and continue pulling?")) return;
+        Check(state);
+        var name="N8-backup/"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..5];
+        Git("branch",name,"HEAD");
+        log("Backup saved as "+name);
+        if(db) {Git("stash","push","-m",name,"--","resourceDatabase.rdb"); log("Saved the local database edit in Git stash.");}
+        var current=Inspect();
+        if(current.Files.Length!=0||current.Branch!=state.Branch) throw new Exception("Working folder changed during Pull. Refresh and try again.");
+        log("Merging "+source+" into "+state.Branch+"…");
+        try { Git("merge","--no-edit","--no-overwrite-ignore","-m","N8 Merge "+source+" into "+state.Branch,incoming); }
+        catch
+        {
+            if(Ref("MERGE_HEAD")=="") throw;
+            try {
+                if(!resolve||Git("diff","--name-only","--diff-filter=U")!="resourceDatabase.rdb") throw;
+                Git("restore","--source="+incoming,"--staged","--worktree","--","resourceDatabase.rdb");
+                Git("commit","--no-edit");
+            } catch {Git("merge","--abort"); throw;}
+        }
+
+        log("Pull complete. Your local branch is up to date.");
     }
     public void MergeAll(State state, string destination, Func<string,bool> confirm)
     {

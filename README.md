@@ -4,7 +4,7 @@ Download [N8-Addon-Sync.exe](https://github.com/kingnate04/N8-Addon-Sync/release
 
 Run the EXE. It installs a copy under your Windows user profile and checks for updates at launch. Close and reopen it to pick up a new release. Offline launches use the installed version.
 
-Choose a Git repository, check the branch and pull before editing. Refresh after saving your files. Enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
+Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching. Pull and Push use only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
 ## Publishing
 

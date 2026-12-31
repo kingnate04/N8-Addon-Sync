@@ -23,23 +23,49 @@ Edit(db,"local\0");G("push -q origin personal");
 void Main(string file,string s){
  G("switch -q main"); Edit(file,s);G("push -q origin main");G("switch -q personal");
 }
-Main(db,"incoming\0");
+void RemoteEdit(string file, string value)
+{
+ G("worktree add -q --detach ../incoming origin/personal");
+ Directory.SetCurrentDirectory("../incoming");
+ Edit(file,value);
+ G("push -q origin HEAD:personal");
+ Directory.SetCurrentDirectory("../addon");
+ G("worktree remove ../incoming");
+}
+RemoteEdit(db,"incoming\0");
 File.WriteAllText(db,"unsaved\0");
 var r=new Repo(Environment.CurrentDirectory,Console.WriteLine);
 r.Pull(r.Inspect(),x=>true);
 if(File.ReadAllText(db)!="incoming\0")throw new Exception("db");
 File.WriteAllText("new file.txt","added");
+try {r.SwitchBranch(r.Inspect(),"main");throw new Exception("dirty switch");}
+catch(Exception e)when(e.Message.StartsWith("Save and push")){}
+if(r.Inspect().Branch!="personal")throw new Exception("switched with edits");
 try {r.Pull(r.Inspect(),x=>true);throw new Exception("dirty");}catch(Exception e)when(e.Message.StartsWith("Local edits")){}
 r.Push(r.Inspect(),"test & \"quoted\"\nline two");
 if(r.Inspect().Files.Length!=0)throw new Exception("dirty");
 Main("new file.txt","incompatible");
+r.Pull(r.Inspect(),x=>true);
+if(File.ReadAllText("new file.txt")!="added")throw new Exception("Pulled main into personal");
+Edit("conflict.txt","local");
+RemoteEdit("conflict.txt","remote");
 try {r.Pull(r.Inspect(),x=>true);throw new Exception("conflict");}catch(Exception e)when(e.Message.StartsWith("Merge needs")){}
 if(File.ReadAllText("new file.txt")!="added")throw new Exception("overwritten");
 bool ConfirmMerge(string prompt) => prompt.Contains("personal") && prompt.Contains("hydra");
 G("switch -qc hydra main");
 Edit("hydra.txt","hydra");
-G("push -q origin hydra");
+G("push -qu origin hydra");
 G("switch -q personal");
+G("branch -d hydra");
+var branches = r.Branches(r.Inspect(),true);
+if(!branches.Contains("hydra") || branches.Any(name=>name.StartsWith("N8-backup/")))throw new Exception("Branch list");
+r.SwitchBranch(r.Inspect(),"hydra");
+if(r.Inspect().Branch!="hydra" || !File.Exists("hydra.txt"))throw new Exception("Remote switch");
+Edit("branch.txt","hydra only");
+r.Push(r.Inspect(),"Test branch push");
+G("diff --exit-code origin/hydra HEAD");
+r.SwitchBranch(r.Inspect(),"personal");
+if(File.Exists("branch.txt"))throw new Exception("Branch files leaked");
 try {r.MergeAll(r.Inspect(),"test",ConfirmMerge);throw new Exception("expected conflict");}
 catch(Exception e) when(e.Message.StartsWith("Could not merge personal")){}
 G("fetch -q origin");

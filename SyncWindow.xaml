@@ -29,7 +29,8 @@
 <TextBlock Name="Destination" Foreground="#203B62" FontWeight="SemiBold" Margin="0,0,0,7" TextTrimming="CharacterEllipsis"/>
 <Border Background="#E1EFEE" CornerRadius="7" Padding="12,10"><DockPanel>
 <TextBlock x:Name="Ahead" DockPanel.Dock="Right" Foreground="#236059" FontSize="13" VerticalAlignment="Center"/>
-<TextBlock x:Name="Branch" FontWeight="SemiBold" Foreground="#13574E" TextTrimming="CharacterEllipsis"/>
+<TextBlock DockPanel.Dock="Left" Text="Branch" FontWeight="SemiBold" Foreground="#13574E" VerticalAlignment="Center" Margin="0,0,10,0"/>
+<ComboBox x:Name="Branch" Margin="0,0,12,0" Padding="6,4" SelectionChanged="ChooseBranch" ToolTip="Switch the local checkout for both Push and Pull. Refresh to find new branches."/>
 </DockPanel></Border>
 </StackPanel>
 <DockPanel Grid.Row="1" Margin="0,14,0,0">

@@ -51,6 +51,7 @@ public partial class SyncWindow : Window
     void SetBusy(bool value){
         busy=value;
         Picker.IsEnabled=Notes.IsEnabled=!value;
+        Branch.IsEnabled=!value&&state!=null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
@@ -71,7 +72,7 @@ public partial class SyncWindow : Window
         Activity.Clear();Log("Checking "+folder.Name+"…");
         SetBusy(true);
         try{
-            await Read(repo);
+            await Read(repo, true);
             try{Directory.CreateDirectory(Path.GetDirectoryName(config)!);File.WriteAllText(config,repo.Dir);
                 if(!File.Exists(Saved)||!File.ReadAllLines(Saved).Contains(repo.Dir,StringComparer.OrdinalIgnoreCase))
                     File.AppendAllLines(Saved,new[]{repo.Dir});}catch(Exception ex){Log(ex.Message);}
@@ -90,17 +91,45 @@ public partial class SyncWindow : Window
 #endif
         }
     }
-    async Task Read(Repo r){
+    async void ChooseBranch(object sender, SelectionChangedEventArgs args)
+    {
+        if (busy || repo == null || state == null || Branch.SelectedItem is not string name || name == state.Branch) return;
+        var selected = repo;
+        var previous = state;
+        SetBusy(true);
+        try
+        {
+            if (Confirm($"Switch from {previous.Branch} to {name}?\n\nYour local files will change to match that branch. Push and Pull will use {name}."))
+            {
+                await Task.Run(() => selected.SwitchBranch(previous, name));
+                Notes.Clear();
+            }
+        }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
+        }
+    }
+    async Task Read(Repo r, bool refresh = false){
         state=null;
-        Branch.Text="Checking branch…";Destination.Text=Ahead.Text=Files.Text=Hint.Text="";Count.Text="Changes";
-        try{state=await Task.Run(r.Inspect);}
-        catch{Branch.Text="Repository unavailable";throw;}
-        var st=state;
+        Branch.ItemsSource=null;Destination.Text=Ahead.Text=Files.Text=Hint.Text="";Count.Text="Changes";
+        var result = await Task.Run(() =>
+        {
+            var current = r.Inspect();
+            var branches = r.Branches(current, refresh);
+            return (r.Inspect(), branches);
+        });
+        var st=state=result.Item1;
         var label=System.Text.RegularExpressions.Regex.Replace(st.Remote,@"^(?:https?://(?:[^/]+@)?|ssh://(?:[^/]+@)?|git@)","").Replace("github.com:","github.com/").Split('?','#')[0];
         if(label.EndsWith(".git"))label=label[..^4];
         Destination.Text=label;Destination.ToolTip=label;
-        Branch.Text="Branch   /   "+st.Branch; Ahead.Text=st.Pending;
-        Hint.Text="Pull from "+st.Target+"   •   Push to "+st.Alias+"/"+st.Branch;
+        Branch.ItemsSource=result.branches;
+        Branch.SelectedItem=st.Branch;
+        Ahead.Text=st.Pending;
+        Hint.Text="Pull and push   •   "+st.Alias+"/"+st.Branch;
         Count.Text="Changes   ("+st.Files.Length+")";
         Files.Text=st.Files.Length==0?"No uncommitted changes":string.Join("\n",st.Files);
         Files.ScrollToHome();
