@@ -153,8 +153,14 @@ var saved = queued.Inspect();
 if(saved.Files.Length!=0 || saved.Stash?.Files.Length!=2)throw new Exception("Stash not queued");
 queued.SwitchBranch(saved,"hydra");
 File.WriteAllText("extra.txt","new edit on target");
-queued.Push(queued.Inspect(),"Include queued changes");
-if(queued.Inspect().Stash!=null || File.ReadAllText("branch.txt")!="changed on source" ||
+var beforeRestore = queued.Inspect();
+var restored = queued.RestoreStash(beforeRestore);
+if(restored.Stash!=null || restored.Head!=beforeRestore.Head || File.ReadAllText("branch.txt")!="changed on source" ||
+   File.ReadAllText(db)!="local database" || File.ReadAllText("extra.txt")!="new edit on target")
+ throw new Exception("Restore did not preserve local files");
+File.WriteAllText("branch.txt","edited after restore");
+queued.Push(queued.Inspect(),"Include restored changes");
+if(queued.Inspect().Stash!=null || File.ReadAllText("branch.txt")!="edited after restore" ||
    File.ReadAllText(db)!="local database" || File.Exists("ordinary.txt"))throw new Exception("Wrong stash restored");
 G("diff --exit-code origin/hydra HEAD");
 G("stash pop -q");
@@ -162,6 +168,8 @@ if(!File.Exists("ordinary.txt"))throw new Exception("Unrelated stash lost");
 queued.Stash(queued.Inspect());
 queued.SwitchBranch(queued.Inspect(),"props/doors");
 File.WriteAllText("ordinary.txt","conflicting edit");
+try {queued.RestoreStash(queued.Inspect());throw new Exception("Overlapping restore accepted");}
+catch(Exception e) when(e.Message.StartsWith("A file has both")){}
 try {queued.Push(queued.Inspect(),"blocked");throw new Exception("Overlapping edits accepted");}
 catch(Exception e) when(e.Message.StartsWith("A file has both")){}
 if(queued.Inspect().Stash==null || File.ReadAllText("ordinary.txt")!="conflicting edit")throw new Exception("Lost edits");

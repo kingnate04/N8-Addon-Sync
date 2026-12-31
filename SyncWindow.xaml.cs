@@ -62,7 +62,7 @@ public partial class SyncWindow : Window
         Picker.IsEnabled=Notes.IsEnabled=!value;
         CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
         StashButton.IsEnabled = !value && state != null && state.Files.Length > 0 && state.Stash == null;
-        DeleteStashButton.IsEnabled = !value && state?.Stash != null;
+        RestoreStashButton.IsEnabled = DeleteStashButton.IsEnabled = !value && state?.Stash != null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
@@ -210,6 +210,21 @@ public partial class SyncWindow : Window
             using var output=File.Create("N8-preview.png");encoder.Save(output);
             Close();
 #endif
+        }
+    }
+    async void RestoreStash(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state?.Stash == null) return;
+        var selected = repo;
+        var previous = state;
+        SetBusy(true);
+        try { await Task.Run(() => selected.RestoreStash(previous)); }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
         }
     }
     async void DeleteStash(object sender, RoutedEventArgs args)

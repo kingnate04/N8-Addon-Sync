@@ -44,7 +44,8 @@
 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
 <Button x:Name="StashButton" DockPanel.Dock="Right" Content="Stash" Click="Stash" Padding="14,5" ToolTip="Save edits locally and include them in the next push on the selected branch."/>
 <Button x:Name="DeleteStashButton" DockPanel.Dock="Right" Content="Delete stash" Click="DeleteStash" Padding="12,5" Margin="0,0,8,0" Background="#FBE5E7" Foreground="#932438" IsEnabled="False" ToolTip="Delete the N8 stash queued for the next push."/>
-<TextBlock x:Name="Count" FontWeight="SemiBold" VerticalAlignment="Center" Text="Changes"/>
+<Button x:Name="RestoreStashButton" DockPanel.Dock="Right" Content="Restore stash" Click="RestoreStash" Padding="12,5" Margin="0,0,8,0" Background="#D5F5EB" Foreground="#13574E" IsEnabled="False" ToolTip="Put the queued files back in this folder for editing before Push."/>
+<TextBlock x:Name="Count" FontWeight="SemiBold" VerticalAlignment="Center" Text="Changes" TextTrimming="CharacterEllipsis"/>
 </DockPanel>
 <TextBox x:Name="Files" IsReadOnly="True" FontFamily="Consolas" FontSize="13" HorizontalScrollBarVisibility="Auto"/>
 </DockPanel>

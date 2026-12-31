@@ -195,6 +195,43 @@ class Repo(string root, Action<string> log)
         Git("stash", "drop", queued.Reference);
         log($"Deleted the queued stash ({queued.Files.Length} {(queued.Files.Length == 1 ? "file" : "files")}).");
     }
+    public State RestoreStash(State state)
+    {
+        var current = Check(state);
+        var stash = current.Stash ?? throw new Exception("No N8 stash is queued for the next push.");
+        var overlap = current.Files.Select(file => file[3..])
+            .Intersect(stash.Files, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        if (overlap != null)
+            throw new Exception("A file has both local and stashed changes. Review it before restoring.\n" + overlap);
+
+        // Preview the stash against the destination before Git touches the working tree.
+        var untracked = Ref(stash.Hash + "^3");
+        if (untracked != "")
+        {
+            var paths = Git("ls-tree", "-r", "--name-only", "-z", untracked)
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            var existing = paths.FirstOrDefault(path => Path.Exists(Path.Combine(Dir, path)));
+            if (existing != null)
+                throw new Exception("The stashed file already exists in this folder. Review it before restoring.\n" + existing);
+        }
+        var snapshot = LocalSnapshot(stash.Hash, Ref(stash.Hash + "^1"));
+        MergeTree(current.Head, snapshot, "stash", null, out _);
+        current = Check(state);
+        var reference = current.Stash!.Reference;
+        if (Ref(reference) != stash.Hash) throw new Exception("The stash list changed. Refresh before restoring.");
+        log("Restoring the queued stash on " + current.Branch + "…");
+        try { Git("stash", "apply", stash.Hash); }
+        catch (Exception ex) { throw new Exception("Git kept the stash. Review the working folder before retrying.\n" + ex.Message); }
+        var restored = Inspect();
+        var allowed = current.Files.Select(file => file[3..]).Concat(stash.Files);
+        if (restored.Branch != state.Branch || restored.Head != state.Head || restored.Remote != state.Remote ||
+            restored.Stash?.Hash != stash.Hash || restored.Files.Select(file => file[3..]).Except(allowed).Any() ||
+            Ref(restored.Stash.Reference) != stash.Hash)
+            throw new Exception("Review the restored files. The stash is still saved.");
+        Git("stash", "drop", restored.Stash.Reference);
+        log("Stash restored. Edit the files and push when ready.");
+        return Inspect();
+    }
     void SaveLocalFiles(State state, string label)
     {
         if (state.IgnoreDatabase && Try("check-ignore", "--", Database) == "")
@@ -607,17 +644,7 @@ class Repo(string root, Action<string> log)
         {
             if (state.IgnoreDatabase && stash.Files.Contains(Database, StringComparer.OrdinalIgnoreCase))
                 throw new Exception("Your queued stash contains the database. Turn off Ignore in Settings to include it.");
-            if (current.Files.Select(file => file[3..]).Intersect(stash.Files, StringComparer.OrdinalIgnoreCase).Any())
-                throw new Exception("A file has both local and stashed changes. Review it before pushing.");
-            log("Restoring the queued stash on " + current.Branch + "…");
-            try { Git("stash", "pop", stash.Reference); }
-            catch (Exception ex) { throw new Exception("Stash could not be applied. Git kept the stash. Review the working folder.\n" + ex.Message); }
-            var restored = Inspect();
-            var allowed = current.Files.Select(file => file[3..]).Concat(stash.Files);
-            if (restored.Branch != state.Branch || restored.Head != state.Head || restored.Remote != state.Remote ||
-                restored.Files.Select(file => file[3..]).Except(allowed).Any())
-                throw new Exception("Review the restored files before pushing.");
-            state = restored;
+            state = RestoreStash(current);
         }
         if(state.Files.Length>0) {
             log("Staging changes…");
