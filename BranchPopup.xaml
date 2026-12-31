@@ -1,0 +1,21 @@
+<Window x:Class="BranchPopup" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="N8 Addon Sync" Width="396" SizeToContent="Height" ResizeMode="NoResize" WindowStyle="None"
+        ShowActivated="False" ShowInTaskbar="False" Topmost="True" AllowsTransparency="True" Background="Transparent"
+        FontFamily="Segoe UI" Foreground="White" FontSize="14">
+    <Border Background="#112038" CornerRadius="12" BorderThickness="1" BorderBrush="#365371" Padding="16">
+        <StackPanel>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Click="Dismiss" Content="×" Padding="8,0" FontSize="19" Foreground="#D5E1F0"
+                        Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip="Dismiss"/>
+                <Border DockPanel.Dock="Left" Background="#58E2BE" CornerRadius="6" Padding="7,3" Margin="0,0,10,0">
+                    <TextBlock Text="N8" Foreground="#112038" FontWeight="Bold"/>
+                </Border>
+                <TextBlock x:Name="ModName" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <TextBlock x:Name="EventName" Margin="0,12,0,4" Foreground="#58E2BE" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Summary" TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis" Foreground="#E1EBF5"/>
+            <Button HorizontalAlignment="Left" Margin="0,13,0,0" Padding="0" Click="OpenBranches" Content="Check branches  →"
+                    Background="Transparent" Foreground="#BBD6FA" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"/>
+        </StackPanel>
+    </Border>
+</Window>

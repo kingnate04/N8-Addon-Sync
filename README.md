@@ -16,13 +16,13 @@ Select **Download Mod**, paste a GitHub repository link and click **Find branche
 
 **Check branches** fetches every remote branch. Missing locally counts commits on that branch absent from your current checkout. Outside main counts commits absent from remote main. Updated flags a new or changed branch tip since the last fetch. Fetching leaves your files, branch and stash alone.
 
-While the app is open it checks the selected repository every minute. New branches and changed remote commits appear in the activity log and a Windows notification. Changes between checks can be grouped together. The app refreshes the branch menu without pulling or merging. Turn off notifications and automatic checks for the selected clone in Settings.
+While the app is open it checks the selected repository every minute. New branches and pushes appear in the activity log and a desktop popup with a shortcut to Check branches. Changes between checks can be grouped together. The app refreshes the branch menu without pulling or merging. Turn off notifications and automatic checks for the selected clone in Settings.
 
 Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching between different commits.
 
 **Pull** updates the current branch from its remote counterpart and remote main when available. It temporarily saves uncommitted work, including untracked files, then restores it for further editing. If changes conflict, review the files listed in the activity log. **Push** uses the latest working files and publishes only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
-For a file conflict, choose **Keep mine** or **Use main** (or the named incoming branch). Each choice keeps one whole file. Cancel pull to keep the original checkout. N8 retains a separate Git recovery stash when resolving conflicts involving uncommitted edits. It is separate from the next Push. Folder and rename conflicts can require manual review.
+For a file conflict, choose **Keep mine** or **Use main** (or the named incoming branch). Each choice keeps one whole file. **Keep all mine** and **Use all from main** apply to remaining conflicts with the same source during this pull. Cancel pull to keep the original checkout. N8 retains a separate Git recovery stash when resolving conflicts involving uncommitted edits. It is separate from the next Push. Folder and rename conflicts can require manual review.
 
 ## Publishing
 

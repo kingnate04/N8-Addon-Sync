@@ -35,11 +35,11 @@ void RemoteEdit(string file, string value)
 RemoteEdit(db,"incoming\0");
 File.WriteAllText(db,"unsaved\0");
 var r=new Repo(Environment.CurrentDirectory,Console.WriteLine);
-try {r.Pull(r.Inspect(),x=>null);throw new Exception("Database conflict was missed");}
+try {r.Pull(r.Inspect(),x=>ConflictChoice.Cancel);throw new Exception("Database conflict was missed");}
 catch(OperationCanceledException){}
 if(File.ReadAllText(db)!="unsaved\0")throw new Exception("Lost local database");
 G("restore resourceDatabase.rdb");
-r.Pull(r.Inspect(),x=>true);
+r.Pull(r.Inspect(),x=>ConflictChoice.KeepMine);
 if(File.ReadAllText(db)!="incoming\0")throw new Exception("db");
 Main("shared-car.txt","new from main");
 RemoteEdit("team-car.txt","new from personal");
@@ -49,7 +49,7 @@ catch(Exception e)when(e.Message.StartsWith("This branch has different commits")
 if(r.Inspect().Branch!="personal")throw new Exception("switched with edits");
 File.WriteAllText("local-car.txt","first version");
 G("add local-car.txt");
-r.Pull(r.Inspect(),x=>true);
+r.Pull(r.Inspect(),x=>ConflictChoice.KeepMine);
 if(r.Inspect().Branch!="personal" || !File.Exists("shared-car.txt") || !File.Exists("team-car.txt") ||
    File.ReadAllText("local-car.txt")!="first version" || File.ReadAllText("new file.txt")!="added")
  throw new Exception("Pull did not preserve cars or include both branches");
@@ -256,16 +256,16 @@ G("push -q origin main");
 G("switch -q hydra");
 var original = muted.Inspect();
 File.WriteAllText("collision.txt","my untracked version");
-try {muted.Pull(muted.Inspect(),x=>null);throw new Exception("Missed untracked collision");}
+try {muted.Pull(muted.Inspect(),x=>ConflictChoice.Cancel);throw new Exception("Missed untracked collision");}
 catch(OperationCanceledException){}
 if(muted.Inspect().Head!=original.Head || File.ReadAllText("collision.txt")!="my untracked version")
  throw new Exception("Lost untracked edits");
 File.WriteAllText("local extra.txt","keep");
 muted.Pull(muted.Inspect(), conflict =>
 {
- if(conflict.File==db) return false;
+ if(conflict.File==db) return ConflictChoice.UseIncoming;
  if(conflict.Source!="main" || conflict.File!="collision.txt")throw new Exception("Wrong conflict source");
- return true;
+ return ConflictChoice.KeepMine;
 });
 if(File.ReadAllText("collision.txt")!="my untracked version" || File.ReadAllText("local extra.txt")!="keep" ||
    muted.Inspect().Branch!="hydra" || muted.Inspect().Stash!=null)throw new Exception("Keep mine failed");
@@ -278,11 +278,11 @@ Edit("local extra.txt","new remote extra");
 G("push -q origin main");
 G("switch -q hydra");
 var beforeChoices = muted.Inspect();
-try {muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt" ? true : null);throw new Exception("Failed cancellation");}
+try {muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt" ? ConflictChoice.KeepMine : ConflictChoice.Cancel);throw new Exception("Failed cancellation");}
 catch(OperationCanceledException){}
 if(muted.Inspect().Head!=beforeChoices.Head || File.ReadAllText("local extra.txt")!="keep")
  throw new Exception("Cancellation changed committed work");
-muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt");
+muted.Pull(beforeChoices, conflict => conflict.File=="collision.txt" ? ConflictChoice.KeepMine : ConflictChoice.UseIncoming);
 if(File.ReadAllText("collision.txt")!="my untracked version" || File.ReadAllText("local extra.txt")!="new remote extra" ||
    muted.Inspect().Files.Length!=0)throw new Exception("Mixed choices failed");
 G("switch -q main");
@@ -291,8 +291,35 @@ G("push -q origin main");
 G("switch -q hydra");
 File.WriteAllText("local extra.txt","uncommitted edit");
 File.WriteAllText("unrelated.txt","untouched work");
-muted.Pull(muted.Inspect(), conflict=>false);
+muted.Pull(muted.Inspect(), conflict=>ConflictChoice.UseIncoming);
 if(File.ReadAllText("local extra.txt")!="incoming edit" || File.ReadAllText("unrelated.txt")!="untouched work" ||
    muted.Inspect().Stash!=null)throw new Exception("Incoming choice failed");
 G("stash list");
+G("add .");
+G("commit -qm local-work");
+var bulkFiles = Enumerable.Range(1,100).Select(i=>$"Car {i:D3}.et").ToArray();
+foreach (var file in bulkFiles) File.WriteAllText(file,"local");
+G("add .");
+G("commit -qm local-cars");
+G("switch -q main");
+foreach (var file in bulkFiles) File.WriteAllText(file,"incoming");
+G("add .");
+G("commit -qm incoming-cars");
+G("push -q origin main");
+G("switch -q hydra");
+int prompts = 0;
+muted.Pull(muted.Inspect(), conflict => {
+ if(conflict.Remaining!=100 || conflict.Source!="main") throw new Exception("Bulk conflict scope");
+ prompts++;
+ return ConflictChoice.KeepAllMine;
+});
+if(prompts!=1 || bulkFiles.Any(file=>File.ReadAllText(file)!="local"))throw new Exception("Keep all mine");
+G("switch -q main");
+foreach (var file in bulkFiles) File.WriteAllText(file,"latest");
+G("commit -qam latest-cars");
+G("push -q origin main");
+G("switch -q hydra");
+prompts = 0;
+muted.Pull(muted.Inspect(), conflict => { prompts++; return ConflictChoice.UseAllIncoming; });
+if(prompts!=1 || bulkFiles.Any(file=>File.ReadAllText(file)!="latest"))throw new Exception("Use all from main");
 Console.WriteLine("PASS");

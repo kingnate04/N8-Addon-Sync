@@ -17,7 +17,7 @@ public partial class SyncWindow : Window
     bool busy;
     bool checking, offline;
     readonly System.Windows.Threading.DispatcherTimer branchTimer = new() { Interval = TimeSpan.FromMinutes(1) };
-    readonly System.Windows.Forms.NotifyIcon notifications = new() { Text = "N8 Addon Sync" };
+    BranchPopup? notification;
     [STAThread] public static void Main(string[] args)
     {
         if (Updater.Start(args)) return;
@@ -26,14 +26,8 @@ public partial class SyncWindow : Window
     public SyncWindow() {
         InitializeComponent();
         VersionLabel.Text = "v" + Updater.Current;
-        notifications.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
-        notifications.BalloonTipClicked += (_, _) => Dispatcher.Invoke(() =>
-        {
-            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Activate();
-        });
         branchTimer.Tick += PollBranches;
-        Closed += (_, _) => { branchTimer.Stop(); notifications.Dispose(); };
+        Closed += (_, _) => { branchTimer.Stop(); notification?.Close(); };
         Closing+=(s,e)=>{if(busy){e.Cancel=true;Log("Wait for Git to finish before closing.");}};
         Loaded+=(s,e)=>{
             string last=addons;
@@ -105,14 +99,17 @@ public partial class SyncWindow : Window
     void Notify(Repo selected, BranchNotice[] changes)
     {
         if (changes.Length == 0) return;
-        var lines = changes.Select(change =>
-            $"{(change.NewBranch ? "New branch" : "Push")} • {change.Name} ({change.Commit[..8]})").ToArray();
-        foreach (var line in lines) Log(line);
-        string message = string.Join("\n", lines.Take(3));
-        if (lines.Length > 3) message += $"\n+ {lines.Length - 3} more branches";
-        notifications.Visible = true;
-        notifications.ShowBalloonTip(8000, "N8 • " + Path.GetFileName(selected.Dir), message,
-            System.Windows.Forms.ToolTipIcon.Info);
+        foreach (var change in changes)
+            Log($"{(change.NewBranch ? "New branch" : "Push")} • {change.Name} • {change.Subject} ({change.Commit[..8]})");
+        notification?.Close();
+        notification = new BranchPopup(Path.GetFileName(selected.Dir), changes, () =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            if (repo == selected && !busy) CheckBranches(this, new RoutedEventArgs());
+        });
+        notification.Closed += (_, _) => notification = null;
+        notification.Show();
     }
     async void CheckBranches(object sender, RoutedEventArgs args)
     {
@@ -150,7 +147,7 @@ public partial class SyncWindow : Window
                 if (previous.NotifyBranches != notify) selected.SetBranchNotifications(notify);
             });
             await Read(selected);
-            if (!notify) notifications.Visible = false;
+            if (!notify) notification?.Close();
             Log("Settings saved for " + Path.GetFileName(selected.Dir) + ".");
         }
         catch (Exception ex) { Log("Settings error. " + ex.Message); }
@@ -187,6 +184,7 @@ public partial class SyncWindow : Window
     async void SelectRepo(object s,SelectionChangedEventArgs e){
         if(Folders.SelectedItem is not DirectoryInfo folder||busy)return;
         if(repo!=null) drafts[repo.Dir]=Notes.Text;
+        notification?.Close();
         repo=new Repo(folder.FullName,Log);
         offline = false;
         FolderPath.Text=folder.FullName;FolderPath.ToolTip=folder.FullName;
@@ -307,10 +305,10 @@ public partial class SyncWindow : Window
     }
     bool Confirm(string text)=>Dispatcher.Invoke(()=>MessageBox.Show(this,text,"N8 Addon Sync",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
     async void Pull(object s,RoutedEventArgs e)=>await Execute(false);
-    bool? ChooseConflict(PullConflict conflict) => Dispatcher.Invoke<bool?>(() =>
+    ConflictChoice ChooseConflict(PullConflict conflict) => Dispatcher.Invoke(() =>
     {
         var dialog = new ConflictWindow(conflict) { Owner = this };
-        return dialog.ShowDialog() == true ? dialog.KeepLocal : null;
+        return dialog.ShowDialog() == true ? dialog.Choice : ConflictChoice.Cancel;
     });
     async void Push(object s,RoutedEventArgs e)=>await Execute(true);
     async void MergeAll(object sender, RoutedEventArgs args)

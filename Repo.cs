@@ -8,8 +8,9 @@ using System.Collections.Generic;
 
 record QueuedStash(string Reference, string Hash, string[] Files);
 record BranchReport(string Name, string Commit, int Missing, int? OutsideMain, bool Updated);
-record BranchNotice(string Name, string Commit, bool NewBranch);
-record PullConflict(string File, string Source, bool LocalDeleted, bool IncomingDeleted);
+record BranchNotice(string Name, string Commit, bool NewBranch, string Subject);
+record PullConflict(string File, string Source, bool LocalDeleted, bool IncomingDeleted, int Remaining);
+enum ConflictChoice { Cancel, KeepMine, UseIncoming, KeepAllMine, UseAllIncoming }
 record State(string Branch, string Head, string[] Files, string Target, string Remote, string Alias, string Pending)
 {
     public QueuedStash? Stash { get; init; }
@@ -20,12 +21,17 @@ class Repo(string root, Action<string> log)
 {
     public readonly string Dir=root;
     string? temporaryIndex;
-    string Run(bool allowFailure, params string[] args)
+    string Run(bool allowFailure, string[] args, string? input = null)
     {
         var si=new ProcessStartInfo("git.exe") { WorkingDirectory=Dir, UseShellExecute=false,
             CreateNoWindow=true, RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8 };
         si.Environment["GIT_TERMINAL_PROMPT"]="0";
+        if (input != null)
+        {
+            si.RedirectStandardInput = true;
+            si.StandardInputEncoding = new UTF8Encoding(false);
+        }
         if (temporaryIndex != null)
         {
             si.Environment["GIT_INDEX_FILE"] = temporaryIndex;
@@ -37,6 +43,11 @@ class Repo(string root, Action<string> log)
         using var p=Process.Start(si)!;
         var stdout=p.StandardOutput.ReadToEndAsync();
         var stderr=p.StandardError.ReadToEndAsync();
+        if (input != null)
+        {
+            p.StandardInput.Write(input);
+            p.StandardInput.Close();
+        }
         if (args[0] == "ls-remote" && !p.WaitForExit(15000))
         {
             p.Kill(entireProcessTree: true);
@@ -222,7 +233,8 @@ class Repo(string root, Action<string> log)
         if (before.Count == 0) return Array.Empty<BranchNotice>();
         return after.Where(pair => !before.TryGetValue(pair.Key, out var old) || old != pair.Value)
             .Where(pair => Ref("refs/heads/" + pair.Key) != pair.Value)
-            .Select(pair => new BranchNotice(pair.Key, pair.Value, !before.ContainsKey(pair.Key))).ToArray();
+            .Select(pair => new BranchNotice(pair.Key, pair.Value, !before.ContainsKey(pair.Key),
+                Git("log", "-1", "--no-show-signature", "--format=%s", pair.Value))).ToArray();
     }
     public BranchReport[] CheckBranches(State state)
     {
@@ -332,8 +344,18 @@ class Repo(string root, Action<string> log)
         }
         log("Switched to " + branch + ".");
     }
-    public void Pull(State state, Func<PullConflict,bool?>? choose = null)
+    public void Pull(State state, Func<PullConflict,ConflictChoice>? choose = null)
     {
+        var choices = new Dictionary<string,ConflictChoice>();
+        ConflictChoice Resolve(PullConflict conflict)
+        {
+            if (choices.TryGetValue(conflict.Source, out var savedChoice)) return savedChoice;
+            var choice = choose!(conflict);
+            if (choice is ConflictChoice.KeepAllMine or ConflictChoice.UseAllIncoming)
+                choices[conflict.Source] = choice;
+            return choice;
+        }
+        Func<PullConflict,ConflictChoice>? resolver = choose == null ? null : Resolve;
         Check(state);
         log("Checking " + state.Alias + "…");
         FetchBranches(state);
@@ -359,7 +381,7 @@ class Repo(string root, Action<string> log)
                 result = incoming;
                 continue;
             }
-            var tree = MergeTree(result, incoming, branch, choose, out _);
+            var tree = MergeTree(result, incoming, branch, resolver, out _);
             result = Git("commit-tree", tree, "-p", result, "-p", incoming,
                 "-m", $"N8 Merge {source} into {state.Branch}");
         }
@@ -387,7 +409,7 @@ class Repo(string root, Action<string> log)
             if (saved != null)
             {
                 var local = LocalSnapshot(saved, state.Head);
-                var merged = MergeTree(result, local, latestSource, choose, out var conflicts, localEdit: true);
+                var merged = MergeTree(result, local, latestSource, resolver, out var conflicts, localEdit: true);
                 if (conflicts) resolvedTree = merged;
             }
             var current = Inspect();
@@ -437,7 +459,7 @@ class Repo(string root, Action<string> log)
         finally { directory.Delete(true); }
     }
 
-    string MergeTree(string first, string second, string source, Func<PullConflict,bool?>? choose,
+    string MergeTree(string first, string second, string source, Func<PullConflict,ConflictChoice>? choose,
         out bool conflicts, bool localEdit = false)
     {
         var entries = Git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", first, second)
@@ -454,25 +476,39 @@ class Repo(string root, Action<string> log)
         {
             var scratch = new Repo(Dir, log) { temporaryIndex = Path.Combine(directory.FullName, "index") };
             scratch.Git("read-tree", entries[0]);
-            foreach (var file in entries.Skip(1).Distinct())
+            var files = entries.Skip(1).Distinct().ToArray();
+            var conflictsByName = new HashSet<string>(files, StringComparer.Ordinal);
+            Dictionary<string,string> Entries(string commit)
             {
-                string Entry(string commit) => scratch.Git("ls-tree", "-z", commit, "--", file);
-                var local = Entry(mine);
-                var remote = Entry(incoming);
-                if ((local == "" && remote == "") || local.TrimEnd('\0').Contains('\0') || remote.TrimEnd('\0').Contains('\0') ||
-                    local.StartsWith("040000 ") || remote.StartsWith("040000 "))
-                    throw new Exception("This folder or rename conflict needs manual review. " + file);
-                var keep = choose(new PullConflict(file, source, local == "", remote == ""));
-                if (keep == null) throw new OperationCanceledException("Pull cancelled. Your edits are unchanged.");
-                var chosen = keep.Value ? local : remote;
-                if (chosen == "") scratch.Git("update-index", "--force-remove", "--", file);
-                else
-                {
-                    var info = chosen.Split('\t')[0].Split(' ');
-                    scratch.Git("update-index", "--add", "--cacheinfo", info[0], info[2], file);
-                }
-                log(file + " • " + (keep.Value ? "Kept mine" : "Used " + source));
+                return scratch.Git("ls-tree", "-r", "-t", "-z", commit)
+                    .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(row => row.Split('\t', 2))
+                    .Where(row => conflictsByName.Contains(row[1]))
+                    .ToDictionary(row => row[1], row => row[0]);
             }
+            var mineEntries = Entries(mine);
+            var incomingEntries = Entries(incoming);
+            var updates = new StringBuilder();
+            var previous = ConflictChoice.Cancel;
+            for (int i = 0; i < files.Length; i++)
+            {
+                var file = files[i];
+                mineEntries.TryGetValue(file, out var local);
+                incomingEntries.TryGetValue(file, out var remote);
+                if ((local == null && remote == null) || local?.StartsWith("040000 ") == true || remote?.StartsWith("040000 ") == true)
+                    throw new Exception("This folder or rename conflict needs manual review. " + file);
+                var choice = choose(new PullConflict(file, source, local == null, remote == null, files.Length - i));
+                if (choice == ConflictChoice.Cancel) throw new OperationCanceledException("Pull cancelled. Your edits are unchanged.");
+                var keep = choice is ConflictChoice.KeepMine or ConflictChoice.KeepAllMine;
+                var chosen = keep ? local : remote;
+                updates.Append(chosen ?? "0 " + new string('0', entries[0].Length)).Append('\t').Append(file).Append('\0');
+                if (choice is ConflictChoice.KeepMine or ConflictChoice.UseIncoming)
+                    log(file + " • " + (keep ? "Kept mine" : "Used " + source));
+                else if (i == 0 || choice != previous)
+                    log((keep ? "Kept mine" : "Used " + source) + " for " + (files.Length - i) + " conflicts.");
+                previous = choice;
+            }
+            scratch.Run(false, new[]{"update-index", "-z", "--index-info"}, updates.ToString());
             return scratch.Git("write-tree");
         }
         finally { directory.Delete(true); }

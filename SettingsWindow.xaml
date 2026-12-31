@@ -4,7 +4,7 @@
     <StackPanel Margin="24">
         <TextBlock x:Name="RepoName" FontWeight="SemiBold" FontSize="17" TextWrapping="Wrap"/>
         <CheckBox x:Name="NotifyBox" Content="Notify me about new branches and pushes" Margin="0,20,0,10" FontWeight="SemiBold" VerticalContentAlignment="Center"/>
-        <TextBlock TextWrapping="Wrap" Foreground="#536781" Text="Check this repository every minute while N8 Addon Sync is open. Alerts appear in Windows and the activity log."/>
+        <TextBlock TextWrapping="Wrap" Foreground="#536781" Text="Check this repository every minute while N8 Addon Sync is open. Alerts appear in a popup and the activity log."/>
         <CheckBox x:Name="IgnoreBox" Content="Ignore resourceDatabase.rdb" Margin="0,20,0,10" FontWeight="SemiBold" VerticalContentAlignment="Center"/>
         <TextBlock TextWrapping="Wrap" Foreground="#536781" Text="Keep the Workbench database out of new stashes and commits on this computer. Uncheck to include it even when Git normally ignores it."/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
