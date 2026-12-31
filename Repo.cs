@@ -302,12 +302,14 @@ class Repo(string root, Action<string> log)
         Check(state);
         bool db=state.Files.Length==1 && state.Files[0]==" M resourceDatabase.rdb";
         if(state.Files.Length>0&&!db) throw new Exception("Local edits found. Push or stash them before pulling. No files were replaced.");
-        log("Fetching "+state.Alias+"…");
+        log("Checking " + state.Alias + "…");
         string source=state.Alias+"/"+state.Branch;
-        Git("fetch", "--no-tags", state.Alias, "refs/heads/" + state.Branch + ":refs/remotes/" + source);
+        FetchBranches(state);
         Check(state);
+        if (Ref("refs/remotes/" + source) == "")
+            throw new Exception("No remote branch named " + state.Branch + ". Push to publish it.");
         var incoming=Git("rev-parse","refs/remotes/"+source);
-        if(Git("rev-list","--count","HEAD.."+incoming)=="0") { log("Already up to date."); return; }
+        if(Git("rev-list","--count","HEAD.."+incoming)=="0") { LogPullStatus(state); return; }
         log("Checking "+source+" for conflicts…");
         var tree=Try("merge-tree","--write-tree","HEAD",incoming);
         bool resolve=tree=="";
@@ -342,7 +344,16 @@ class Repo(string root, Action<string> log)
             } catch {Git("merge","--abort"); throw;}
         }
 
-        log("Pull complete. Your local branch is up to date.");
+        LogPullStatus(state);
+    }
+    void LogPullStatus(State state)
+    {
+        log(state.Branch + " is up to date with " + state.Alias + "/" + state.Branch + ".");
+        var main = Ref("refs/remotes/" + state.Alias + "/main");
+        if (state.Branch == "main" || main == "") return;
+        var missing = Git("rev-list", "--count", "HEAD.." + main);
+        if (missing != "0")
+            log($"main has {missing} additional {(missing == "1" ? "commit" : "commits")}. Switch to main and pull to see those changes.");
     }
     public void MergeAll(State state, string destination, Func<string,bool> confirm)
     {

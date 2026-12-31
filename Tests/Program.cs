@@ -206,13 +206,14 @@ File.WriteAllText("asset.txt","another teammate edit");
 mod.Push(mod.Inspect(),"Muted notification");
 if(queued.Inspect().NotifyBranches || queued.PollBranches(queued.Inspect()).Length!=0)
  throw new Exception("Muted notifications");
-G("clone -q --single-branch --branch hydra origin single");
+Directory.SetCurrentDirectory(root);
+G("clone -q --single-branch --branch hydra remote.git single");
 var single = new Repo(Path.Combine(Environment.CurrentDirectory,"single"), Console.WriteLine);
 var singleState = single.Inspect();
 if(single.Branches(singleState,false).Length!=1)throw new Exception("Expected a single-branch clone");
 single.PollBranches(singleState);
 if(!single.Branches(singleState,false).Contains("team/props"))throw new Exception("Single-branch discovery");
-G("clone -q --single-branch --branch hydra origin muted");
+G("clone -q --single-branch --branch hydra remote.git muted");
 var muted = new Repo(Path.Combine(Environment.CurrentDirectory,"muted"), Console.WriteLine);
 muted.SetBranchNotifications(false);
 if(!muted.Branches(muted.Inspect(),true).Contains("main"))throw new Exception("Manual branch refresh");
