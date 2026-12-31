@@ -33,6 +33,59 @@ class Repo(string root, Action<string> log)
     string Try(params string[] a)=>Run(true,a);
     string Ref(string name)=>Try("rev-parse","--verify","--quiet",name);
     public bool IsRoot()=>Try("rev-parse","--is-inside-work-tree")=="true";
+    public static string GitHubUrl(string input)
+    {
+        var match = Regex.Match(input.Trim(),
+            @"\Ahttps://github\.com/([a-zA-Z0-9-]+)/([a-zA-Z0-9_.-]+)(?:/tree/[^?#]*)?/?(?:[?#].*)?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!match.Success) throw new Exception("Paste a GitHub repository link such as https://github.com/owner/mod.");
+        var name = match.Groups[2].Value;
+        if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        if (name.Length == 0 || name.EndsWith('.') || name.Length > 100 ||
+            Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)", RegexOptions.IgnoreCase))
+            throw new Exception("This repository name cannot be used as a Windows folder.");
+        return $"https://github.com/{match.Groups[1].Value}/{name}.git";
+    }
+    public static string DestinationFor(string addons, string url) =>
+        Path.Combine(addons, Path.GetFileNameWithoutExtension(url));
+
+    public string[] RemoteBranches(string url)
+    {
+        Directory.CreateDirectory(Dir);
+        var lines = Git("ls-remote", "--symref", "--", url, "HEAD", "refs/heads/*")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        const string prefix = "refs/heads/";
+        var head = lines.FirstOrDefault(line => line.StartsWith("ref: " + prefix, StringComparison.Ordinal));
+        var defaultName = head?.Split('\t')[0][(5 + prefix.Length)..];
+        var names = lines.Select(line => line.Split('\t').Last())
+            .Where(name => name.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(name => name[prefix.Length..])
+            .OrderByDescending(name => name == defaultName)
+            .ThenBy(name => name, StringComparer.Ordinal).ToArray();
+        if (names.Length == 0) throw new Exception("This repository has no branches to download.");
+        return names;
+    }
+
+    public string CloneAddon(string url, string branch)
+    {
+        var destination = DestinationFor(Dir, url);
+        if (Path.Exists(destination)) throw new Exception("That folder already exists. Use Browse to open it.\n" + destination);
+        Directory.CreateDirectory(Dir);
+        var staging = Path.Combine(Dir, ".n8-download-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Git("clone", "--branch", branch, "--", url, staging);
+            var cloned = new Repo(staging, log).Inspect();
+            if (cloned.Branch != branch || cloned.Remote != url)
+                throw new Exception("Git returned a different branch or repository. Check the link and try again.");
+            Directory.Move(staging, destination);
+            return destination;
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+        }
+    }
     public State Inspect()
     {
         if(!Directory.Exists(Path.Combine(Dir,".git"))&&!File.Exists(Path.Combine(Dir,".git")))
@@ -78,6 +131,26 @@ class Repo(string root, Action<string> log)
             .Where(name => name != prefix + "HEAD" && !name.StartsWith(local + "N8-backup/"))
             .Select(name => name.StartsWith(local) ? name[local.Length..] : name[prefix.Length..])
             .Append(state.Branch).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToArray();
+    }
+    public void CreateBranch(State state, string branch)
+    {
+        Check(state);
+        if (state.Files.Length != 0) throw new Exception("Commit or stash your edits before creating a branch.");
+        if (branch.StartsWith('-') || branch.StartsWith("N8-backup/", StringComparison.OrdinalIgnoreCase) ||
+            Try("check-ref-format", "--branch", branch) != branch || branch.Length == 0)
+            throw new Exception("Choose a valid Git branch name, such as hydra or props/doors.");
+        if (Branches(state, false).Contains(branch, StringComparer.OrdinalIgnoreCase))
+            throw new Exception("That branch already exists. Select it in the Branch menu.");
+        var target = "refs/heads/" + branch;
+        log("Creating " + branch + " on " + state.Alias + "…");
+        // An empty lease requires the remote branch to be absent, even if another user creates it concurrently.
+        var result = Git("push", "--porcelain", "--force-with-lease=" + target + ":",
+            state.Alias, state.Head + ":" + target);
+        if (!result.Split('\n').Any(line => line.StartsWith("*\t", StringComparison.Ordinal)))
+            throw new Exception("That branch already exists. Refresh and select it.");
+        log("Created " + branch + " on the remote.");
+        Git("fetch", "--no-tags", state.Alias, target + ":refs/remotes/" + state.Alias + "/" + branch);
+        SwitchBranch(state, branch);
     }
     public void SwitchBranch(State state, string branch)
     {

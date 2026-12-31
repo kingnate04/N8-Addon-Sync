@@ -83,4 +83,28 @@ G("merge-base --is-ancestor origin/hydra origin/main");
 if(r.Inspect().Head!=before.Head || r.Inspect().Branch!="hydra" || r.Inspect().Files.Length!=0)
     throw new Exception("Local checkout changed");
 r.MergeAll(before,"test",_=>throw new Exception("Already merged"));
+var url = Repo.GitHubUrl("https://github.com/owner/My-Mod/tree/hydra");
+if(url!="https://github.com/owner/My-Mod.git" || Repo.GitHubUrl(url)!=url)throw new Exception("GitHub link");
+foreach (var invalid in new[]{"https://github.com.evil/owner/mod","https://github.com/owner/..","https://github.com/owner/CON.git"})
+{
+ try {Repo.GitHubUrl(invalid);throw new Exception("Invalid URL accepted");}
+ catch(Exception e) when(e.Message.StartsWith("Paste a GitHub")||e.Message.StartsWith("This repository name")){}
+}
+var addons = new Repo(Path.Combine(root,"Workbench","addons"), Console.WriteLine);
+var remote = Path.Combine(root,"remote.git");
+var choices = addons.RemoteBranches(remote);
+if(choices[0]!="main" || !choices.Contains("hydra"))throw new Exception("Remote branches");
+var clone = addons.CloneAddon(remote,"hydra");
+if(!File.Exists(Path.Combine(clone,"branch.txt")))throw new Exception("Wrong download branch");
+try {addons.CloneAddon(remote,"main");throw new Exception("Duplicate download");}
+catch(Exception e) when(e.Message.StartsWith("That folder already exists")){}
+var copy = new Repo(clone, Console.WriteLine);
+copy.CreateBranch(copy.Inspect(),"props/doors");
+var created = copy.Inspect();
+if(created.Branch!="props/doors" || created.Head!=before.Head || !addons.RemoteBranches(remote).Contains("props/doors"))
+ throw new Exception("Branch creation");
+try {copy.CreateBranch(created,"main");throw new Exception("Duplicate branch");}
+catch(Exception e) when(e.Message.StartsWith("That branch already exists")){}
+try {copy.CreateBranch(created,"bad name");throw new Exception("Invalid branch");}
+catch(Exception e) when(e.Message.StartsWith("Choose a valid")){}
 Console.WriteLine("PASS");

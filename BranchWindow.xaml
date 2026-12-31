@@ -1,0 +1,13 @@
+<Window x:Class="BranchWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Create branch" Width="450" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="#F3F6FA" Foreground="#152842" FontFamily="Segoe UI" FontSize="14" ShowInTaskbar="False">
+    <StackPanel Margin="24">
+        <TextBlock x:Name="SourceLabel" TextWrapping="Wrap" Margin="0,0,0,16"/>
+        <TextBlock Text="New branch name" FontWeight="SemiBold"/>
+        <TextBox x:Name="NameBox" Margin="0,6,0,18" Padding="8" MaxLength="200"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" IsCancel="True" Padding="16,9" Margin="0,0,8,0"/>
+            <Button Content="Create and switch" Click="Create" IsDefault="True" Background="#58E2BE" Padding="16,9" FontWeight="SemiBold"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

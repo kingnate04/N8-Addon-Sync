@@ -13,6 +13,7 @@
 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
 <Border Background="#112038" Padding="26,18"><DockPanel>
 <Border DockPanel.Dock="Left" Background="#58E2BE" CornerRadius="9" Padding="9,5" Margin="0,0,14,0"><TextBlock FontWeight="Bold" FontSize="21" Text="N8"/></Border>
+<Button x:Name="UpdateButton" DockPanel.Dock="Right" Content="Check for updates" Click="CheckUpdates" Background="#203B62" Foreground="White" FontSize="13" Margin="12,0,0,0"/>
 <TextBlock x:Name="VersionLabel" Text="GITHUB" DockPanel.Dock="Right" Foreground="#ABC1D8" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
 <TextBlock Text="Addon Sync" FontSize="23" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center"/>
 </DockPanel></Border>
@@ -21,6 +22,7 @@
 <StackPanel>
 <TextBlock Text="Repository folder" FontWeight="SemiBold" Margin="0,0,0,7"/>
 <DockPanel x:Name="Picker">
+<Button DockPanel.Dock="Right" Content="Download Mod" Click="DownloadMod" Background="#58E2BE" Margin="8,0,0,0"/>
 <Button DockPanel.Dock="Right" Content="Browse…" Click="Browse" Margin="8,0,0,0"/>
 <Button DockPanel.Dock="Right" Content="↻" FontSize="18" Padding="12,4" ToolTip="Refresh addons and changes" Click="Refresh" Margin="8,0,0,0"/>
 <ComboBox x:Name="Folders" DisplayMemberPath="Name" SelectionChanged="SelectRepo" Padding="10,8" VerticalContentAlignment="Center"/>
@@ -29,6 +31,7 @@
 <TextBlock Name="Destination" Foreground="#203B62" FontWeight="SemiBold" Margin="0,0,0,7" TextTrimming="CharacterEllipsis"/>
 <Border Background="#E1EFEE" CornerRadius="7" Padding="12,10"><DockPanel>
 <TextBlock x:Name="Ahead" DockPanel.Dock="Right" Foreground="#236059" FontSize="13" VerticalAlignment="Center"/>
+<Button x:Name="CreateButton" DockPanel.Dock="Right" Content="Create branch" Click="CreateBranch" Padding="10,5" Margin="0,0,12,0" Background="#203B62" Foreground="White" FontSize="13"/>
 <TextBlock DockPanel.Dock="Left" Text="Branch" FontWeight="SemiBold" Foreground="#13574E" VerticalAlignment="Center" Margin="0,0,10,0"/>
 <ComboBox x:Name="Branch" Margin="0,0,12,0" Padding="6,4" SelectionChanged="ChooseBranch" ToolTip="Switch the local checkout for both Push and Pull. Refresh to find new branches."/>
 </DockPanel></Border>

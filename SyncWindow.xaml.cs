@@ -40,7 +40,7 @@ public partial class SyncWindow : Window
             if(File.Exists(Saved)) dirs.AddRange(File.ReadAllLines(Saved).Where(Directory.Exists));
             var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             foreach(var loc in new[]{addons,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"GitHub"),Path.Combine(home,"source","repos"),Path.Combine(home,"GitHub")})
-            if(Directory.Exists(loc)) dirs.AddRange(Directory.GetDirectories(loc).Where(p=>Path.Exists(Path.Combine(p,".git")) && new Repo(p,Log).IsRoot()));}
+            if(Directory.Exists(loc)) dirs.AddRange(Directory.GetDirectories(loc).Where(p=>!Path.GetFileName(p).StartsWith(".n8-download-") && Path.Exists(Path.Combine(p,".git")) && new Repo(p,Log).IsRoot()));}
         catch(Exception e){Log(e.Message);}
         if(Directory.Exists(path)&&Path.Exists(Path.Combine(path,".git")))dirs.Add(path);
         var items=dirs.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p=>p).Select(p=>new DirectoryInfo(p)).ToList();
@@ -50,11 +50,33 @@ public partial class SyncWindow : Window
     }
     void SetBusy(bool value){
         busy=value;
+        UpdateButton.IsEnabled=!value;
         Picker.IsEnabled=Notes.IsEnabled=!value;
-        Branch.IsEnabled=!value&&state!=null;
+        CreateButton.IsEnabled=Branch.IsEnabled=!value&&state!=null;
         Progress.Visibility=value?Visibility.Visible:Visibility.Hidden;
         Progress.IsIndeterminate=value;
         PullButton.IsEnabled=PushButton.IsEnabled=MergeButton.IsEnabled=!value&&state!=null;
+    }
+    void DownloadMod(object sender, RoutedEventArgs args)
+    {
+        var dialog = new DownloadWindow(addons) { Owner = this };
+        if (dialog.ShowDialog() == true) Populate(dialog.DownloadedPath);
+    }
+    async void CheckUpdates(object sender, RoutedEventArgs args)
+    {
+        if (busy) return;
+        SetBusy(true);
+        try
+        {
+            Log("Checking for updates…");
+            var result = await Updater.Check(version => Confirm(
+                $"N8 Addon Sync v{version} is ready. Download and restart now?\n\nSave any draft descriptions first."));
+            if (result == UpdateResult.Started) Application.Current.Shutdown();
+            else if (result == UpdateResult.Current) Log($"N8 Addon Sync v{Updater.Current} is up to date.");
+            else Log("Update postponed.");
+        }
+        catch (Exception ex) { Log("Update check failed. " + ex.Message); }
+        finally { SetBusy(false); }
     }
     void Browse(object sender,RoutedEventArgs args) {
         using var dlg=new System.Windows.Forms.FolderBrowserDialog {InitialDirectory=addons,ShowNewFolderButton=false,Description="Choose a local Git repository"};
@@ -89,6 +111,27 @@ public partial class SyncWindow : Window
             using var output=File.Create("N8-preview.png");encoder.Save(output);
             Close();
 #endif
+        }
+    }
+    async void CreateBranch(object sender, RoutedEventArgs args)
+    {
+        if (busy || repo == null || state == null) return;
+        var selected = repo;
+        var previous = state;
+        var dialog = new BranchWindow(previous, Destination.Text) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => selected.CreateBranch(previous, dialog.BranchName));
+            Notes.Clear();
+        }
+        catch (Exception ex) { Log("Stopped. " + ex.Message); }
+        finally
+        {
+            try { await Read(selected); }
+            catch (Exception ex) { Log(ex.Message); }
+            SetBusy(false);
         }
     }
     async void ChooseBranch(object sender, SelectionChangedEventArgs args)

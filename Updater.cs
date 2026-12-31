@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+enum UpdateResult { Current, Postponed, Started }
+
 static class Updater
 {
     const string Api = "https://api.github.com/repos/kingnate04/N8-Addon-Sync/releases/latest";
@@ -44,7 +46,7 @@ static class Updater
             {
                 try { File.Delete(old); } catch (IOException) { }
             }
-            return Check().GetAwaiter().GetResult();
+            return Check().GetAwaiter().GetResult() == UpdateResult.Started;
         }
         catch (Exception ex)
         {
@@ -60,20 +62,23 @@ static class Updater
     static readonly bool Distribution = false;
 #endif
 
-    static async Task<bool> Check()
+    public static async Task<UpdateResult> Check(Func<Version,bool>? confirm = null)
     {
+        if (!Distribution) throw new InvalidOperationException("Use the published EXE to install updates.");
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("N8-Addon-Sync/" + Current);
         using var release = JsonDocument.Parse(await client.GetStringAsync(Api));
         var tag = release.RootElement.GetProperty("tag_name").GetString();
         if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal) ||
-            !Version.TryParse(tag[1..], out var latest) || latest <= Current) return false;
+            !Version.TryParse(tag[1..], out var latest)) throw new InvalidDataException("Invalid release version.");
+        if (latest <= Current) return UpdateResult.Current;
         var asset = release.RootElement.GetProperty("assets").EnumerateArray()
             .Single(item => item.GetProperty("name").GetString() == Asset);
         string url = $"https://github.com/kingnate04/N8-Addon-Sync/releases/download/{tag}/{Asset}";
-        if (asset.GetProperty("browser_download_url").GetString() != url) return false;
+        if (asset.GetProperty("browser_download_url").GetString() != url) throw new InvalidDataException("Unexpected release URL.");
         var digest = asset.GetProperty("digest").GetString();
-        if (digest == null || !digest.StartsWith("sha256:", StringComparison.Ordinal)) return false;
+        if (digest == null || !digest.StartsWith("sha256:", StringComparison.Ordinal)) throw new InvalidDataException("Missing release checksum.");
+        if (confirm != null && !confirm(latest)) return UpdateResult.Postponed;
         var candidate = Path.Combine(Folder, "update-" + Guid.NewGuid().ToString("N") + ".exe");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -87,7 +92,7 @@ static class Updater
                 throw new InvalidDataException("Update checksum mismatch.");
         }
         Process.Start(candidate, "--apply " + Environment.ProcessId);
-        return true;
+        return UpdateResult.Started;
     }
 
     static void Apply(string running, int pid)

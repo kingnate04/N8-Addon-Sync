@@ -4,6 +4,12 @@ Download [N8-Addon-Sync.exe](https://github.com/kingnate04/N8-Addon-Sync/release
 
 Run the EXE. It installs a copy under your Windows user profile and checks for updates at launch. Close and reopen it to pick up a new release. Offline launches use the installed version.
 
+Use **Check for updates** to check manually. Confirm the restart to install an available release.
+
+Select **Download Mod**, paste a GitHub repository link and click **Find branches**. Sign in through Git for Windows for private repositories. Choose a branch and click **Download Mod** to clone into Documents/My Games/ArmaReforgerWorkbench/addons. If the folder already exists, use Browse instead.
+
+**Create branch** publishes a new branch from the current local commit and switches to it. You need write access and a clean working folder.
+
 Choose a repository and select a branch from the Branch menu. Confirm the switch before editing. Use the refresh arrow to find new remote branches. Commit or stash edits before switching. Pull and Push use only the selected branch. Refresh after saving your files, enter a description and review the files before pushing. Merge all to main combines all pushed branches in the selected repository after confirmation.
 
 ## Publishing
